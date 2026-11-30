@@ -459,9 +459,13 @@ class RenderKkGlitch extends RenderProxyBox {
     } else {
       clip = null;
     }
+    // The skew is about the centre of the box, where CSS has its transform
+    // origin: the middle row only shifts, the rows above and below it lean to
+    // opposite sides.
+    final double lean = math.tan(skew);
     final Matrix4 m = Matrix4.identity()
-      ..setEntry(0, 1, math.tan(skew))
-      ..setEntry(0, 3, dx);
+      ..setEntry(0, 1, lean)
+      ..setEntry(0, 3, dx - lean * size.height / 2);
     _transformLayer.layer = context.pushTransform(needsCompositing, offset, m, (PaintingContext c, Offset o) {
       if (clip == null) {
         _clipLayer.layer = null;

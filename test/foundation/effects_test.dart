@@ -355,5 +355,90 @@ void main() {
         }
       });
     }
+
+    testChecked('shifts and skews its child about the centre of its box', (WidgetTester tester) async {
+      const Size size = Size(800, 600);
+      Widget build(Object trigger) => KkGlitch(
+        trigger: trigger,
+        flash: false,
+        child: SizedBox(width: size.width, height: size.height),
+      );
+      await pumpKk(tester, build(0), motion: true);
+      await tester.pumpWidget(kkHarness(build(1), motion: true));
+      // kk-glitch at a few moments: the translateX in px and the skewX in degrees, each reached in five steps
+      // between two keyframes. 105ms is just past the keyframe at 20%, translateX(-7px) skewX(-5deg).
+      const Map<int, (double, double)> moments = <int, (double, double)>{
+        30: (-1.4, -1),
+        105: (-7, -5),
+        150: (-1.8, -3),
+        250: (2.4, 0),
+        450: (1.2, 0),
+      };
+      int now = 0;
+      for (final MapEntry<int, (double, double)> moment in moments.entries) {
+        await tester.pump(_ms(moment.key - now));
+        now = moment.key;
+        final (double shift, double degrees) = moment.value;
+        final Matrix4 matrix = Matrix4.fromFloat64List(_glitchFrame(tester).transform!);
+        // With transform-origin at 50% 50% the middle row only shifts, and the rows above and below it lean to
+        // opposite sides by the same amount: at 5 degrees, 26.2px at the top and bottom edges of 600px.
+        final double lean = math.tan(degrees * math.pi / 180) * size.height / 2;
+        final String at = 'at ${moment.key}ms';
+        expect(
+          MatrixUtils.transformPoint(matrix, size.center(Offset.zero)),
+          offsetMoreOrLessEquals(Offset(400 + shift, 300), epsilon: 1e-9),
+          reason: 'the centre $at',
+        );
+        expect(
+          MatrixUtils.transformPoint(matrix, Offset.zero),
+          offsetMoreOrLessEquals(Offset(shift - lean, 0), epsilon: 1e-9),
+          reason: 'the top left corner $at',
+        );
+        expect(
+          MatrixUtils.transformPoint(matrix, size.bottomRight(Offset.zero)),
+          offsetMoreOrLessEquals(Offset(800 + shift + lean, 600), epsilon: 1e-9),
+          reason: 'the bottom right corner $at',
+        );
+      }
+    });
+
+    testChecked('skews about the centre of its box wherever the box is on the screen', (WidgetTester tester) async {
+      // A white bar of 100 by 400 at (150, 100) on black.
+      Widget build(Object trigger) => RepaintBoundary(
+        key: _shot,
+        child: KkBox(
+          width: 400,
+          height: 600,
+          fill: const Color(0xFF000000),
+          alignment: Alignment.topLeft,
+          padding: const EdgeInsets.only(left: 150, top: 100),
+          child: KkGlitch(
+            trigger: trigger,
+            flash: false,
+            child: const KkBox(width: 100, height: 400, fill: Color(0xFFFFFFFF)),
+          ),
+        ),
+      );
+      const Color black = Color(0xFF000000);
+      const Color white = Color(0xFFFFFFFF);
+      await pumpKk(tester, build(0), motion: true);
+      await tester.pump(_ms(600));
+      final Color Function(Offset at) rest = await _shoot(tester);
+      for (final int row in <int>[110, 300, 490]) {
+        expect(rest(Offset(147, row.toDouble())), black, reason: 'at rest, left of the bar in row $row');
+        expect(rest(Offset(153, row.toDouble())), white, reason: 'at rest, in the bar in row $row');
+      }
+      await tester.pumpWidget(kkHarness(build(1), motion: true));
+      await tester.pump(_ms(105));
+      // translateX(-7px) skewX(-5deg): the left edge is at 143 in the middle row, which is row 300 of the screen,
+      // and tan(5°) = 0.0875 further right per row above it, further left per row below it.
+      final Color Function(Offset at) glitched = await _shoot(tester);
+      const Map<int, double> edges = <int, double>{110: 159.6, 300: 143, 490: 126.3};
+      for (final MapEntry<int, double> edge in edges.entries) {
+        final double row = edge.key.toDouble();
+        expect(glitched(Offset(edge.value - 3, row)), black, reason: 'left of the bar in row ${edge.key}');
+        expect(glitched(Offset(edge.value + 3, row)), white, reason: 'in the bar in row ${edge.key}');
+      }
+    });
   });
 }
