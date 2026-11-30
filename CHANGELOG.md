@@ -42,3 +42,14 @@ First release.
   user's text size only as far as the plate has room for it.
 * A `KkButton` that is loading keeps the focus, ignores presses and is
   announced with `loadingLabel`.
+* `KkScreen` and `KkSplit` follow their content where they have no limit
+  across (a page that scrolls as a whole): a region or pane that is
+  stretched to the largest one is then told to be at least that large, so
+  content that only takes up spare room at an exact size fills it when the
+  screen or the split has a limit. `KkScreen.scrollNav` and `scrollSide`,
+  turned off, hand nav and side the exact height of their region on a
+  screen with a height limit.
+* The divider of `KkSplit` sits on a whole pixel, on device pixels where the
+  pixel ratio is not a whole number. Where it cannot move, keys, slider steps
+  and drags leave the ratio alone, and assistive technology is told where
+  the divider is, not the share it was given.
