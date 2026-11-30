@@ -21,9 +21,12 @@ Color? _rowFill(WidgetTester tester, String message) {
 }
 
 /// How much of the row that shows [message] its wipe lets through, 0 to 1.
-double _shown(WidgetTester tester, String message) {
+double _shown(WidgetTester tester, String message) => _shownOf(tester, find.text(message));
+
+/// How much of the row around the one widget that [inRow] finds its wipe lets through, 0 to 1.
+double _shownOf(WidgetTester tester, Finder inRow) {
   final RenderClipRect clip = tester.renderObject<RenderClipRect>(
-    find.ancestor(of: find.text(message), matching: find.byType(ClipRect)).first,
+    find.ancestor(of: inRow, matching: find.byType(ClipRect)).first,
   );
   if (clip.clipBehavior == Clip.none) return 1;
   return clip.clipper!.getClip(clip.size).width / clip.size.width;
@@ -493,6 +496,76 @@ void main() {
     expect(_shown(tester, 'EVENT 15'), closeTo(0.6, 1e-9));
     expect(_rowFill(tester, 'EVENT 15'), KkColors.standby.signalDim);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a line that repeats an earlier one is a new line: it wipes in and the log follows it', (
+    WidgetTester tester,
+  ) async {
+    // The times are in whole seconds, as the design writes them, and two beats can fall into one second.
+    KkLogEntry beat(int second) => KkLogEntry(time: '14:02:0${second}Z', source: 'SEC-04', message: 'HEARTBEAT');
+    for (final bool newestFirst in <bool>[false, true]) {
+      List<KkLogEntry> entries = <KkLogEntry>[for (int i = 0; i < 8; i++) beat(i)];
+      if (newestFirst) entries = entries.reversed.toList();
+      late StateSetter rebuild;
+      final ScrollController controller = ScrollController();
+      addTearDown(controller.dispose);
+      await pumpKk(
+        tester,
+        StatefulBuilder(
+          builder: (BuildContext context, StateSetter setState) {
+            rebuild = setState;
+            return KkBox(
+              width: 600,
+              child: KkDataLog(
+                key: ValueKey<bool>(newestFirst),
+                entries: entries,
+                maxHeight: 104,
+                controller: controller,
+                newestFirst: newestFirst,
+                boot: false,
+              ),
+            );
+          },
+        ),
+        motion: true,
+      );
+      Future<void> add(KkLogEntry line) async {
+        rebuild(() => entries = newestFirst ? <KkLogEntry>[line, ...entries] : <KkLogEntry>[...entries, line]);
+        await tester.pump();
+        await tester.pump();
+      }
+
+      // The row of the newest line, and of the one before it.
+      Finder newest() => newestFirst ? find.text('HEARTBEAT').first : find.text('HEARTBEAT').last;
+      Finder second() => newestFirst ? find.text('HEARTBEAT').at(1) : find.text('HEARTBEAT').at(2);
+      double end() => newestFirst ? 0 : controller.position.maxScrollExtent;
+
+      await tester.pump(const Duration(seconds: 1));
+      expect(controller.offset, end());
+      await add(beat(8));
+      expect(_shownOf(tester, newest()), 0);
+      // Long enough for that line to have settled.
+      await tester.pump(const Duration(milliseconds: 1500));
+
+      // The same second again: a line like the newest one.
+      await add(beat(8));
+      expect(controller.position.maxScrollExtent, 10 * 26 - 104);
+      expect(controller.offset, end(), reason: 'newestFirst: $newestFirst');
+      expect(_shownOf(tester, newest()), 0, reason: 'newestFirst: $newestFirst');
+      expect(_shownOf(tester, second()), 1, reason: 'the line that was there stays as it is');
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(_shownOf(tester, newest()), closeTo(0.4, 1e-9));
+      expect(_shownOf(tester, second()), 1);
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(_shownOf(tester, newest()), 1);
+
+      // The log goes on following after that.
+      await add(beat(9));
+      await add(beat(9));
+      expect(controller.position.maxScrollExtent, 12 * 26 - 104);
+      expect(controller.offset, end(), reason: 'newestFirst: $newestFirst');
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('a press that is down on a line when another line arrives still lands', (WidgetTester tester) async {

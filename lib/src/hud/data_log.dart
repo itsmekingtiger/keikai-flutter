@@ -21,8 +21,15 @@ import 'state_word.dart';
 class KkLogEntry {
   const KkLogEntry({this.id, required this.time, this.source = '', this.level, this.levelText, required this.message});
 
-  /// Identifies the entry when the list changes. Defaults to the entry's
-  /// content, so two entries with the same fields count as one.
+  /// Tells the line from the others when the list changes: a line whose id
+  /// was not in the list before is new.
+  ///
+  /// Without an id a line is known by its content. Lines with the same id, or
+  /// with the same content and no id, are told apart by their age: of two
+  /// such lines the older one is taken for the one that was there before.
+  /// That fits a log that grows at its newest end. Give every line an id of
+  /// its own when the log also drops old lines and equal lines can arrive,
+  /// or the line that arrives passes for the one that was dropped.
   final Object? id;
 
   /// The time as text, such as `14:02:31.004Z`.
@@ -143,14 +150,14 @@ class _KkDataLogState extends State<KkDataLog> {
   /// A key for each of [entries] that no other line of the list has: the id of the line, and for a line whose
   /// id older lines have as well, a [_Repeat] of it.
   ///
-  /// The rows of the list are found by these keys, and the list must never hold two rows with one key. The
-  /// lines that share an id are counted from the oldest one, so that a new line leaves the keys of the others
-  /// as they are.
-  List<Object> _keysOf(List<KkLogEntry> entries) {
+  /// A line is known by its key from one list to the next, and the rows of the list are found by these keys:
+  /// the list must never hold two rows with one key. The lines that share an id are counted from the oldest
+  /// one, so that a new line leaves the keys of the others as they are and has a key that was not there.
+  static List<Object> _keysOf(List<KkLogEntry> entries, {required bool newestFirst}) {
     final Map<Object, int> seen = <Object, int>{};
     final List<Object> keys = List<Object>.filled(entries.length, 0);
     for (int n = 0; n < entries.length; n++) {
-      final int i = widget.newestFirst ? entries.length - 1 - n : n;
+      final int i = newestFirst ? entries.length - 1 - n : n;
       final Object id = _idOf(entries[i]);
       final int older = seen.update(id, (int count) => count + 1, ifAbsent: () => 0);
       keys[i] = older == 0 ? id : _Repeat(id, older);
@@ -197,14 +204,14 @@ class _KkDataLogState extends State<KkDataLog> {
   void didUpdateWidget(KkDataLog oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.entries, widget.entries)) return;
-    final Set<Object> before = <Object>{for (final KkLogEntry e in oldWidget.entries) _idOf(e)};
-    final Set<Object> now = <Object>{for (final KkLogEntry e in widget.entries) _idOf(e)};
+    final Set<Object> before = _keysOf(oldWidget.entries, newestFirst: oldWidget.newestFirst).toSet();
+    final Set<Object> now = _keysOf(widget.entries, newestFirst: widget.newestFirst).toSet();
     if (widget.animateNew) {
-      for (final Object id in now) {
-        if (!before.contains(id)) _fresh.add(id);
+      for (final Object key in now) {
+        if (!before.contains(key)) _fresh.add(key);
       }
     }
-    _fresh.removeWhere((Object id) => !now.contains(id));
+    _fresh.removeWhere((Object key) => !now.contains(key));
   }
 
   @override
@@ -251,7 +258,7 @@ class _KkDataLogState extends State<KkDataLog> {
       ),
     );
 
-    final List<Object> keys = _keysOf(entries);
+    final List<Object> keys = _keysOf(entries, newestFirst: widget.newestFirst);
     final Map<Object, int> indexOf = <Object, int>{for (int i = 0; i < keys.length; i++) keys[i]: i};
 
     Widget rows = ListView.builder(
@@ -267,17 +274,17 @@ class _KkDataLogState extends State<KkDataLog> {
       findChildIndexCallback: (Key key) => key is ValueKey<Object> ? indexOf[key.value] : null,
       itemBuilder: (BuildContext context, int index) {
         final KkLogEntry entry = entries[index];
-        final Object id = _idOf(entry);
+        final Object key = keys[index];
         return _LogRow(
-          key: ValueKey<Object>(keys[index]),
+          key: ValueKey<Object>(key),
           entry: entry,
           height: widget.rowHeight,
           timeWidth: widget.timeWidth,
           sourceWidth: widget.sourceWidth,
           levelWidth: widget.levelWidth,
           last: index == entries.length - 1,
-          fresh: _fresh.contains(id),
-          onSettled: () => _fresh.remove(id),
+          fresh: _fresh.contains(key),
+          onSettled: () => _fresh.remove(key),
           onTap: widget.onEntryTap,
         );
       },
