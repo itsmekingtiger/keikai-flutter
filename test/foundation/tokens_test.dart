@@ -149,10 +149,18 @@ void main() {
       final RenderKkGrid three = await grid(const <Widget>[KkCell(rows: 3, child: KkBox())]);
       expect(three.resolvedRows, 3);
       expect(m.rowsHeight(three.resolvedRows), three.size.height);
+    });
 
-      // The height of no rows can size a box.
-      await pumpKk(tester, KkBox(width: 10, height: m.rowsHeight(0)));
+    testWidgets('rowsHeight of no rows sizes a box that refuses a negative height', (WidgetTester tester) async {
+      // A SizedBox, because a KkBox fits a negative height into the constraints it is given and says nothing.
+      // The bare formula made no rows one gutter less than nothing tall, and a SizedBox refuses that.
+      await pumpKk(tester, SizedBox(width: 10, height: -m.gridGutter));
+      expect(tester.takeException(), isFlutterError);
+
+      const Key box = ValueKey<String>('no rows');
+      await pumpKk(tester, SizedBox(key: box, width: 10, height: m.rowsHeight(0)));
       expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.byKey(box)), const Size(10, 0));
     });
 
     test('copyWith replaces exactly the named field', () {
