@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
 
+import '../support/harness.dart';
+
 /// The colour tokens of the design system (tokens.json), standby then alert.
 const Map<String, (int, int)> _tokens = <String, (int, int)>{
   'bg-000': (0xFF050506, 0xFF080203),
@@ -121,6 +123,36 @@ void main() {
       expect(m.rowsHeight(2), 104);
       expect(m.rowsHeight(4), 216);
       expect(const KkMetrics(rowUnit: 40, gridGutter: 4).rowsHeight(3), 128);
+    });
+
+    test('rowsHeight: no rows have no height', () {
+      // n×rowUnit + (n−1)×gutter alone would make this one gutter less than nothing.
+      expect(m.rowsHeight(0), 0);
+      expect(m.rowsHeight(-1), 0);
+      expect(m.rowsHeight(-4), 0);
+      expect(const KkMetrics(rowUnit: 40, gridGutter: 4).rowsHeight(0), 0);
+    });
+
+    testWidgets('rowsHeight of the rows a grid resolved is the height of that grid, also when it is empty', (
+      WidgetTester tester,
+    ) async {
+      Future<RenderKkGrid> grid(List<Widget> children) async {
+        await pumpKk(tester, KkGrid(children: children));
+        return tester.renderObject<RenderKkGrid>(find.byType(KkGrid));
+      }
+
+      final RenderKkGrid empty = await grid(const <Widget>[]);
+      expect(empty.resolvedRows, 0);
+      expect(empty.size.height, 0);
+      expect(m.rowsHeight(empty.resolvedRows), empty.size.height);
+
+      final RenderKkGrid three = await grid(const <Widget>[KkCell(rows: 3, child: KkBox())]);
+      expect(three.resolvedRows, 3);
+      expect(m.rowsHeight(three.resolvedRows), three.size.height);
+
+      // The height of no rows can size a box.
+      await pumpKk(tester, KkBox(width: 10, height: m.rowsHeight(0)));
+      expect(tester.takeException(), isNull);
     });
 
     test('copyWith replaces exactly the named field', () {

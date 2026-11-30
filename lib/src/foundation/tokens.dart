@@ -147,8 +147,9 @@ class KkMetrics {
     return gridMargin;
   }
 
-  /// Height of a grid cell that spans [rows] row units.
-  double rowsHeight(int rows) => rows * rowUnit + (rows - 1) * gridGutter;
+  /// Height of a grid cell that spans [rows] row units: the rows and the
+  /// gutters between them. No rows have no height, as in an empty grid.
+  double rowsHeight(int rows) => rows <= 0 ? 0 : rows * rowUnit + (rows - 1) * gridGutter;
 
   KkMetrics copyWith({
     double? space1,
