@@ -100,13 +100,11 @@ class KkSegmented<T> extends StatefulWidget {
 class _KkSegmentedState<T> extends State<KkSegmented<T>> {
   final List<FocusNode> _nodes = <FocusNode>[];
   final List<GlobalKey> _keys = <GlobalKey>[];
-  int? _ring;
 
   @override
   void initState() {
     super.initState();
     _syncNodes();
-    FocusManager.instance.addHighlightModeListener(_onHighlightMode);
   }
 
   @override
@@ -117,11 +115,8 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
 
   @override
   void dispose() {
-    FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
     for (final FocusNode node in _nodes) {
-      node
-        ..removeListener(_updateRing)
-        ..dispose();
+      node.dispose();
     }
     super.dispose();
   }
@@ -129,28 +124,13 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
   void _syncNodes() {
     final int n = widget.segments.length;
     while (_nodes.length < n) {
-      _nodes.add(FocusNode(debugLabel: 'KkSegment')..addListener(_updateRing));
+      _nodes.add(FocusNode(debugLabel: 'KkSegment'));
       _keys.add(GlobalKey());
     }
     while (_nodes.length > n) {
-      _nodes.removeLast()
-        ..removeListener(_updateRing)
-        ..dispose();
+      _nodes.removeLast().dispose();
       _keys.removeLast();
     }
-  }
-
-  void _onHighlightMode(FocusHighlightMode mode) => _updateRing();
-
-  void _updateRing() {
-    if (!mounted) return;
-    int? index;
-    if (FocusManager.instance.highlightMode == FocusHighlightMode.traditional) {
-      for (int i = 0; i < _nodes.length; i++) {
-        if (_nodes[i].hasPrimaryFocus) index = i;
-      }
-    }
-    if (index != _ring) setState(() => _ring = index);
   }
 
   bool get _hasCallback => widget.multi ? widget.onValuesChanged != null : widget.onChanged != null;
@@ -248,10 +228,11 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
       tabStop ??= _edge(last: false);
     }
 
-    int? ring = _ring;
+    // A focus that is pinned from outside (a catalogue, a screenshot) is shown
+    // on the tab stop. The focus of the keyboard is not kept here: each
+    // segment tells the overlay what its [KkPressable] reports.
     final KkStateOverride? forced = context.dependOnInheritedWidgetOfExactType<KkStateOverride>();
-    if (ring == null && (forced?.focused ?? false)) ring = tabStop ?? _edge(last: false);
-    if (ring != null && ring >= n) ring = null;
+    final int? pinned = (forced?.focused ?? false) ? (tabStop ?? _edge(last: false)) : null;
 
     final List<Widget> children = <Widget>[for (int i = 0; i < n; i++) _segment(context, i, on[i], tabStop, c, m)];
     return Focus(
@@ -266,7 +247,7 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
         child: _SegmentOverlay(
           keys: List<GlobalKey>.of(_keys),
           on: on,
-          ring: ring,
+          pinned: pinned,
           line: c.line,
           gap: c.bg000,
           focus: c.focus,
@@ -310,31 +291,36 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
         }
         final String? cjk = seg.cjk;
         final String? label = seg.label;
-        return KkBox(
+        return _SegmentCell(
           key: _keys[i],
-          height: 30,
-          padding: EdgeInsets.only(left: 10, right: m.space3),
-          alignment: widget.expand ? Alignment.center : null,
-          fill: fill,
-          child: KkRow(
-            shrinkWrap: true,
-            gap: 7,
-            clip: Clip.hardEdge,
-            children: <Widget>[
-              if (widget.lamp)
-                KkBox(
-                  width: 12,
-                  height: 12,
-                  alignment: Alignment.center,
-                  child: KkBox(
-                    width: 8,
-                    height: 8,
-                    decoration: KkDecoration(fill: on ? ink : null, edges: KkEdges.line(ink, width: 1.5)),
+          // The state as the pressable has it. A pinned one is the control's
+          // to show, on one segment, and not every segment's.
+          focused: raw.focused,
+          child: KkBox(
+            height: 30,
+            padding: EdgeInsets.only(left: 10, right: m.space3),
+            alignment: widget.expand ? Alignment.center : null,
+            fill: fill,
+            child: KkRow(
+              shrinkWrap: true,
+              gap: 7,
+              clip: Clip.hardEdge,
+              children: <Widget>[
+                if (widget.lamp)
+                  KkBox(
+                    width: 12,
+                    height: 12,
+                    alignment: Alignment.center,
+                    child: KkBox(
+                      width: 8,
+                      height: 8,
+                      decoration: KkDecoration(fill: on ? ink : null, edges: KkEdges.line(ink, width: 1.5)),
+                    ),
                   ),
-                ),
-              if (cjk != null && cjk.isNotEmpty) KkText.cjk(cjk, size: 14, color: ink, squeeze: 0.8),
-              if (label != null && label.isNotEmpty) KkText.en(label, size: 13, spacing: 0.1, color: ink),
-            ],
+                if (cjk != null && cjk.isNotEmpty) KkText.cjk(cjk, size: 14, color: ink, squeeze: 0.8),
+                if (label != null && label.isNotEmpty) KkText.en(label, size: 13, spacing: 0.1, color: ink),
+              ],
+            ),
           ),
         );
       },
@@ -346,14 +332,56 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
   }
 }
 
+/// One segment as [_SegmentOverlay] sees it: where it is and whether it shows
+/// the keyboard focus.
+///
+/// A segment cannot draw its own focus ring, the fill of the next segment
+/// would cover it. It passes on what its [KkPressable] reports, so the ring
+/// shows and hides exactly as it does on every other control, and the overlay
+/// draws it over all the segments.
+class _SegmentCell extends SingleChildRenderObjectWidget {
+  const _SegmentCell({super.key, required this.focused, super.child});
+
+  final bool focused;
+
+  @override
+  _RenderSegmentCell createRenderObject(BuildContext context) => _RenderSegmentCell(focused: focused);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderSegmentCell renderObject) => renderObject.focused = focused;
+}
+
+class _RenderSegmentCell extends RenderProxyBox {
+  _RenderSegmentCell({required bool focused}) : _focused = focused;
+
+  bool _focused;
+  bool get focused => _focused;
+  set focused(bool value) {
+    if (value == _focused) return;
+    _focused = value;
+    // Nothing of the cell itself looks different. The ring is the overlay's
+    // to paint, so that is what paints again.
+    for (RenderObject? node = parent; node != null; node = node.parent) {
+      if (node is _RenderSegmentOverlay) {
+        node.markNeedsPaint();
+        return;
+      }
+    }
+  }
+}
+
 /// Draws what sits between and over the segments: the hairline between two
 /// idle neighbours, the black cut between two lit ones, and the keyboard
 /// focus ring (which must not be covered by the next segment's fill).
+///
+/// The ring goes around the segment whose [_SegmentCell] says it is focused.
+/// That is looked up when the overlay paints and kept nowhere, so a segment
+/// that is gone cannot leave a ring behind.
 class _SegmentOverlay extends SingleChildRenderObjectWidget {
   const _SegmentOverlay({
     required this.keys,
     required this.on,
-    required this.ring,
+    required this.pinned,
     required this.line,
     required this.gap,
     required this.focus,
@@ -364,7 +392,9 @@ class _SegmentOverlay extends SingleChildRenderObjectWidget {
 
   final List<GlobalKey> keys;
   final List<bool> on;
-  final int? ring;
+
+  /// The segment to ring while none has the keyboard focus.
+  final int? pinned;
   final Color line;
   final Color gap;
   final Color focus;
@@ -375,7 +405,7 @@ class _SegmentOverlay extends SingleChildRenderObjectWidget {
   _RenderSegmentOverlay createRenderObject(BuildContext context) => _RenderSegmentOverlay()
     ..keys = keys
     ..on = on
-    ..ring = ring
+    ..pinned = pinned
     ..line = line
     ..gap = gap
     ..focus = focus
@@ -387,7 +417,7 @@ class _SegmentOverlay extends SingleChildRenderObjectWidget {
     final bool changed =
         !listEquals(renderObject.keys, keys) ||
         !listEquals(renderObject.on, on) ||
-        renderObject.ring != ring ||
+        renderObject.pinned != pinned ||
         renderObject.line != line ||
         renderObject.gap != gap ||
         renderObject.focus != focus ||
@@ -396,7 +426,7 @@ class _SegmentOverlay extends SingleChildRenderObjectWidget {
     renderObject
       ..keys = keys
       ..on = on
-      ..ring = ring
+      ..pinned = pinned
       ..line = line
       ..gap = gap
       ..focus = focus
@@ -409,18 +439,31 @@ class _SegmentOverlay extends SingleChildRenderObjectWidget {
 class _RenderSegmentOverlay extends RenderProxyBox {
   List<GlobalKey> keys = const <GlobalKey>[];
   List<bool> on = const <bool>[];
-  int? ring;
+  int? pinned;
   Color line = const Color(0x00000000);
   Color gap = const Color(0x00000000);
   Color focus = const Color(0x00000000);
   double stroke = 1;
   double ringWidth = 2;
 
-  Rect? _rectOf(int i, Offset offset) {
+  _RenderSegmentCell? _cellOf(int i) {
     if (i < 0 || i >= keys.length) return null;
     final RenderObject? ro = keys[i].currentContext?.findRenderObject();
-    if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
-    return (offset + ro.localToGlobal(Offset.zero, ancestor: this)) & ro.size;
+    return ro is _RenderSegmentCell && ro.attached && ro.hasSize ? ro : null;
+  }
+
+  Rect? _rectOf(int i, Offset offset) {
+    final _RenderSegmentCell? cell = _cellOf(i);
+    return cell == null ? null : (offset + cell.localToGlobal(Offset.zero, ancestor: this)) & cell.size;
+  }
+
+  /// The segment to ring: the one that shows the keyboard focus, or else the
+  /// pinned one.
+  int? get _ring {
+    for (int i = 0; i < keys.length; i++) {
+      if (_cellOf(i)?.focused ?? false) return i;
+    }
+    return pinned;
   }
 
   @override
@@ -437,7 +480,7 @@ class _RenderSegmentOverlay extends RenderProxyBox {
         canvas.drawRect(Rect.fromLTWH(r.left, r.top + 7, stroke, r.height - 14), paint..color = line);
       }
     }
-    final int? index = ring;
+    final int? index = _ring;
     if (index != null) {
       final Rect? r = _rectOf(index, offset);
       if (r != null) {

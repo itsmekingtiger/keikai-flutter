@@ -1,3 +1,7 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
@@ -23,6 +27,51 @@ const List<KkRadioOption<String>> _modes = <KkRadioOption<String>>[
 /// The box of the segment (or chip) whose label is [text].
 RenderKkBox _boxAround(WidgetTester tester, String text) {
   return tester.renderObject<RenderKkBox>(find.ancestor(of: find.text(text), matching: find.byType(KkBox)).first);
+}
+
+/// The focus rings painted by the segmented control found by [control], in its own coordinates.
+List<Rect> _ringsOf(WidgetTester tester, Finder control) {
+  final List<Rect> rings = <Rect>[];
+  expect(
+    control,
+    paints..everything((Symbol method, List<dynamic> arguments) {
+      if (method != #drawRect) return true;
+      final Paint paint = arguments[1] as Paint;
+      // A paint keeps its colour in single precision, so the two are compared as 8-bit channels.
+      final bool focus = paint.color.toARGB32() == KkColors.standby.focus.toARGB32();
+      if (paint.style == PaintingStyle.stroke && focus) rings.add(arguments[0] as Rect);
+      return true;
+    }),
+  );
+  return rings;
+}
+
+/// Where the 2px ring around the segment labelled [text] is painted, 2px away from it: the middle of its line.
+Rect _ringAround(WidgetTester tester, Finder control, String text) {
+  final Rect segment = tester.getRect(find.ancestor(of: find.text(text), matching: find.byType(KkBox)).first);
+  return segment.shift(-tester.getTopLeft(control)).inflate(3);
+}
+
+const Key _shot = ValueKey<String>('shot');
+
+/// Reads what the repaint boundary with the key [_shot] has on screen, at one device pixel per logical pixel:
+/// the result gives the colour at a point of the screen.
+Future<Color Function(Offset at)> _shoot(WidgetTester tester) async {
+  final RenderRepaintBoundary boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(_shot));
+  late ByteData bytes;
+  late int width;
+  await tester.runAsync(() async {
+    final ui.Image image = await boundary.toImage();
+    width = image.width;
+    bytes = (await image.toByteData())!;
+    image.dispose();
+  });
+  return (Offset at) {
+    final Offset local = boundary.globalToLocal(at);
+    // Bytes are red, green, blue, alpha.
+    final int i = (local.dy.floor() * width + local.dx.floor()) * 4;
+    return Color.fromARGB(bytes.getUint8(i + 3), bytes.getUint8(i), bytes.getUint8(i + 1), bytes.getUint8(i + 2));
+  };
 }
 
 void _noop() {}
@@ -246,6 +295,75 @@ void main() {
       expect(_boxAround(tester, '6H').decoration!.fill, c.signal, reason: 'the selected one keeps its fill');
     });
 
+    testWidgets('the focus ring follows the keyboard and goes when a pointer is pressed', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        RepaintBoundary(
+          key: _shot,
+          child: KkBox(
+            padding: const EdgeInsets.all(16),
+            child: Hold<String>(
+              initial: '6h',
+              builder: (BuildContext context, String value, ValueChanged<String> set) =>
+                  KkSegmented<String>(segments: _ranges, value: value, onChanged: set),
+            ),
+          ),
+        ),
+      );
+      final Finder control = find.byType(KkSegmented<String>);
+      // Whether the line of a ring is on screen above the segment labelled [text].
+      Future<bool> ringOnScreen(String text) async {
+        final Rect segment = tester.getRect(find.ancestor(of: find.text(text), matching: find.byType(KkBox)).first);
+        final Color Function(Offset at) shot = await _shoot(tester);
+        return shot(Offset(segment.center.dx, segment.top - 3)).toARGB32() == c.focus.toARGB32();
+      }
+
+      expect(_ringsOf(tester, control), isEmpty);
+      await _press(tester, LogicalKeyboardKey.tab);
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, '6H')]);
+      expect(await ringOnScreen('6H'), isTrue);
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, '7D')]);
+      expect(await ringOnScreen('6H'), isFalse);
+      expect(await ringOnScreen('7D'), isTrue);
+
+      // A mouse leaves the highlight mode as the keyboard set it. The press still hides the focus, as it does
+      // on every other control: the segment that was clicked is on, and no ring stays around another one.
+      await tester.tap(find.text('1H'), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(_boxAround(tester, '1H').decoration!.fill, c.signal);
+      expect(_ringsOf(tester, control), isEmpty);
+      expect(await ringOnScreen('7D'), isFalse);
+
+      // The next key that goes down shows it again, around the segment that has the focus.
+      await _press(tester, LogicalKeyboardKey.shiftLeft);
+      final List<Rect> rings = _ringsOf(tester, control);
+      expect(rings, hasLength(1));
+      const List<String> live = <String>['1H', '6H', '7D'];
+      final String focused = live.singleWhere((String text) => _ringAround(tester, control, text) == rings.single);
+      expect(await ringOnScreen(focused), isTrue);
+    });
+
+    testWidgets('a pinned focus state rings the tab stop', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        KkStateOverride(
+          focused: true,
+          child: KkSegmented<String>(segments: _ranges, value: '6h', onChanged: (String v) {}),
+        ),
+      );
+      final Finder control = find.byType(KkSegmented<String>);
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, '6H')]);
+      await pumpKk(
+        tester,
+        const KkStateOverride(
+          focused: true,
+          child: KkSegmented<String>(segments: _ranges, value: '6h'),
+        ),
+      );
+      expect(_ringsOf(tester, control), isEmpty, reason: 'a disabled control never looks focused');
+    });
+
     testWidgets('adding and removing segments keeps working', (WidgetTester tester) async {
       Widget build(int n) => KkSegmented<int>(
         segments: <KkSegment<int>>[for (int i = 0; i < n; i++) KkSegment<int>(value: i, label: 'ch.$i')],
@@ -349,6 +467,41 @@ void main() {
       await _press(tester, LogicalKeyboardKey.home);
       expect(position.pixels, 0);
       expect(last, isNull, reason: 'the focus moved, nothing was toggled');
+    });
+
+    testWidgets('a segment that is removed with the focus does not leave its ring behind', (WidgetTester tester) async {
+      final FocusNode after = FocusNode();
+      addTearDown(after.dispose);
+      Widget build(int n) => KkColumn(
+        shrinkWrap: true,
+        cross: KkCrossAlign.start,
+        gap: 16,
+        children: <Widget>[
+          KkSegmented<int>.multi(
+            segments: <KkSegment<int>>[for (int i = 0; i < n; i++) KkSegment<int>(value: i, label: 'ch.$i')],
+            values: const <int>{},
+            onValuesChanged: (Set<int> v) {},
+          ),
+          KkButton(label: 'next', focusNode: after, onPressed: () {}),
+        ],
+      );
+      await pumpKk(tester, build(3));
+      final Finder control = find.byType(KkSegmented<int>);
+      after.requestFocus();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, 'CH.2')]);
+
+      await tester.pumpWidget(kkHarness(build(2)));
+      await tester.pump();
+      expect(after.hasPrimaryFocus, isTrue, reason: 'the focus went back to where it came from');
+      expect(_ringsOf(tester, control), isEmpty);
+      await tester.pumpWidget(kkHarness(build(3)));
+      await tester.pump();
+      expect(_ringsOf(tester, control), isEmpty, reason: 'no segment has the focus');
     });
 
     testWidgets('announces toggle buttons', (WidgetTester tester) async {
