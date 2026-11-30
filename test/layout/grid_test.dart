@@ -25,6 +25,27 @@ Future<RenderKkGrid> _pump(WidgetTester tester, double width, KkGrid grid) async
   return tester.renderObject<RenderKkGrid>(find.byType(KkGrid));
 }
 
+/// Pumps [grid] at [width] on a screen that has [ratio] device pixels to the
+/// logical pixel. The grid reads the ratio from the media query of the view.
+Future<RenderKkGrid> _pumpAt(WidgetTester tester, double ratio, double width, Widget grid) async {
+  tester.view.devicePixelRatio = ratio;
+  tester.view.physicalSize = Size(width < 800 ? 800 : width, 2000) * ratio;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: KeikaiTheme(
+          data: const KeikaiThemeData(),
+          child: SizedBox(width: width, child: grid),
+        ),
+      ),
+    ),
+  );
+  return tester.renderObject<RenderKkGrid>(find.byType(KkGrid));
+}
+
 /// A row of single columns, then cells of every span the grid allows. Dense
 /// packing starts them at many different columns.
 List<Widget> _ruler(int columns) => <Widget>[
@@ -75,13 +96,14 @@ List<({int column, int span, double left, double right})> _expectTiled(
 }
 
 /// The red channel of row [y] of what the repaint boundary [id] painted, one
-/// value for every pixel.
-Future<List<int>> _redRow(WidgetTester tester, String id, int y) async {
+/// value for every pixel. With a [pixelRatio] the pixels, and [y], are those
+/// of a screen with that many device pixels to the logical pixel.
+Future<List<int>> _redRow(WidgetTester tester, String id, int y, {double pixelRatio = 1}) async {
   final RenderRepaintBoundary boundary = tester.renderObject<RenderRepaintBoundary>(byId(id));
   late ByteData bytes;
   late int width;
   await tester.runAsync(() async {
-    final ui.Image image = await boundary.toImage();
+    final ui.Image image = await boundary.toImage(pixelRatio: pixelRatio);
     width = image.width;
     bytes = (await image.toByteData())!;
     image.dispose();
@@ -393,6 +415,188 @@ void main() {
     });
   });
 
+  group('device pixels', () {
+    // Ratios of desktop scaling (125%, 150%, 175%) and of common phones.
+    const List<double> fractional = <double>[1.25, 1.5, 1.75, 2.625, 2.75, 3.5];
+
+    testChecked('where the pixel ratio is not whole, columns start and end on device pixels', (
+      WidgetTester tester,
+    ) async {
+      // 12 columns of (840 − 11×8) / 12 = 62.67px, which are 109.67 device pixels at a ratio of 1.75: six cells of
+      // two columns. Counted in device pixels they start and end on whole numbers.
+      final RenderKkGrid r = await _pumpAt(
+        tester,
+        1.75,
+        840,
+        KkGrid(children: <Widget>[for (int i = 0; i < 6; i++) _cell('c$i', span: 2, rows: 1)]),
+      );
+      expect(r.devicePixelRatio, 1.75);
+      final List<({int column, int span, double left, double right})> cells = _placed(r);
+      for (int i = 0; i < 6; i++) {
+        expect(cells[i].left * 1.75, closeTo(<double>[0, 247, 495, 742, 989, 1237][i], 1e-9), reason: 'cell $i');
+        expect(cells[i].right * 1.75, closeTo(<double>[233, 481, 728, 975, 1223, 1470][i], 1e-9), reason: 'cell $i');
+      }
+    });
+
+    testChecked(
+      'at every fractional ratio the lines are on device pixels, half a device pixel from their place at most',
+      (WidgetTester tester) async {
+        final List<double> widths = <double>[
+          for (double w = 300; w <= 2700; w += 173) w,
+          // Every remainder of 12 columns.
+          for (double w = 840; w < 852; w++) w,
+        ];
+        for (final double ratio in fractional) {
+          for (final double width in widths) {
+            final int columns = const KkMetrics().columnsFor(width);
+            final RenderKkGrid r = await _pumpAt(tester, ratio, width, KkGrid(children: _ruler(columns)));
+            // The gutters stay 8px, the tracks fill the grid and a span is its tracks.
+            final List<({int column, int span, double left, double right})> tracks = _expectTiled(
+              r,
+              width,
+              tolerance: 1e-9,
+            );
+            final double share = (width - 8 * (columns - 1)) / columns;
+            for (int c = 0; c < columns; c++) {
+              final String which = 'track $c at width $width and ratio $ratio';
+              final double left = tracks[c].left * ratio;
+              final double right = tracks[c].right * ratio;
+              expect(left, closeTo(left.roundToDouble(), 1e-9), reason: which);
+              // The last track ends where the grid does, on a device pixel or not.
+              if (c < columns - 1) expect(right, closeTo(right.roundToDouble(), 1e-9), reason: which);
+              expect(left, closeTo(c * (share + 8) * ratio, 0.5 + 1e-9), reason: which);
+              expect(right - left, closeTo(share * ratio, 1 + 1e-9), reason: which);
+            }
+          }
+        }
+      },
+    );
+
+    testChecked('at a whole ratio the lines stay on whole logical pixels', (WidgetTester tester) async {
+      for (final double ratio in <double>[1, 2, 3, 4]) {
+        final RenderKkGrid r = await _pumpAt(
+          tester,
+          ratio,
+          840,
+          KkGrid(children: <Widget>[for (int i = 0; i < 6; i++) _cell('c$i', span: 2, rows: 1)]),
+        );
+        final List<({int column, int span, double left, double right})> cells = _placed(r);
+        expect(cells.map((({int column, int span, double left, double right}) c) => c.left), <double>[
+          0,
+          141,
+          283,
+          424,
+          565,
+          707,
+        ], reason: 'ratio $ratio');
+        expect(cells.map((({int column, int span, double left, double right}) c) => c.right), <double>[
+          133,
+          275,
+          416,
+          557,
+          699,
+          840,
+        ], reason: 'ratio $ratio');
+      }
+    });
+
+    testChecked('at a fractional ratio the 1px border of a cell covers as few device pixels as it can', (
+      WidgetTester tester,
+    ) async {
+      const Color white = Color(0xFFFFFFFF);
+      for (final double ratio in fractional) {
+        for (final double width in <double>[840, 1176, 1365]) {
+          await _pumpAt(
+            tester,
+            ratio,
+            width,
+            RepaintBoundary(
+              key: const ValueKey<String>('paint'),
+              child: KkGrid(
+                children: <Widget>[
+                  for (int i = 0; i < 12; i++) KkCell(span: 1, rows: 1, child: KkBox(edges: KkEdges.line(white))),
+                ],
+              ),
+            ),
+          );
+          // Half way down the cells: only their left and right borders, 24 runs of lit pixels.
+          final List<int> row = await _redRow(tester, 'paint', (24 * ratio).round(), pixelRatio: ratio);
+          final List<List<int>> borders = <List<int>>[];
+          for (int x = 0; x < row.length; x++) {
+            if (row[x] == 0) continue;
+            if (x == 0 || row[x - 1] == 0) borders.add(<int>[]);
+            borders.last.add(row[x]);
+          }
+          expect(borders, hasLength(24), reason: 'width $width at ratio $ratio');
+          // The last border ends where the grid does: 1365px are not a whole number of device pixels.
+          final bool wholeEnd = width * ratio == (width * ratio).roundToDouble();
+          for (int i = 0; i < (wholeEnd ? 24 : 23); i++) {
+            // A line of 1.75 device pixels that starts or ends on one fills that pixel and three quarters of the
+            // next. Anywhere else it is spread over three.
+            final String which = 'border $i ${borders[i]} at width $width and ratio $ratio';
+            expect(borders[i], hasLength(ratio.ceil()), reason: which);
+            expect(borders[i].where((int v) => v == 255), hasLength(ratio.floor()), reason: which);
+          }
+        }
+      }
+    });
+
+    testChecked('the ratio is that of the nearest media query, and a new one lays the grid out again', (
+      WidgetTester tester,
+    ) async {
+      KkGrid grid() => KkGrid(children: <Widget>[for (int i = 0; i < 6; i++) _cell('c$i', span: 2, rows: 1)]);
+      final RenderKkGrid r = await _pumpAt(tester, 1.75, 840, grid());
+      expect(_placed(r)[1].left, closeTo(247 / 1.75, 1e-9));
+      // The screen changes: the same grid, on whole logical pixels now.
+      expect(await _pumpAt(tester, 2, 840, grid()), same(r));
+      expect(r.devicePixelRatio, 2);
+      expect(_placed(r)[1].left, 141);
+      // A media query further in wins over that of the view.
+      await _pumpAt(tester, 2, 840, MediaQuery(data: const MediaQueryData(devicePixelRatio: 1.25), child: grid()));
+      final RenderKkGrid inner = tester.renderObject<RenderKkGrid>(find.byType(KkGrid));
+      expect(inner.devicePixelRatio, 1.25);
+      // 12 columns of 78.33 device pixels and gutters of 10: the third column starts at 157 + 20.
+      expect(_placed(inner)[1].left, closeTo(177 / 1.25, 1e-9));
+    });
+
+    testChecked('without a media query, and with a ratio that is no ratio, the grid keeps to logical pixels', (
+      WidgetTester tester,
+    ) async {
+      expect(RenderKkGrid().devicePixelRatio, 1);
+      tester.view.devicePixelRatio = 1.75;
+      tester.view.physicalSize = const Size(840, 200) * 1.75;
+      addTearDown(tester.view.reset);
+      Widget tree(Widget grid) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: KeikaiTheme(
+            data: const KeikaiThemeData(),
+            child: SizedBox(width: 840, child: grid),
+          ),
+        ),
+      );
+      KkGrid grid() => KkGrid(children: <Widget>[for (int i = 0; i < 6; i++) _cell('c$i', span: 2, rows: 1)]);
+      await tester.pumpWidget(RawView(view: tester.view, child: tree(grid())), wrapWithView: false);
+      final RenderKkGrid r = tester.renderObject<RenderKkGrid>(find.byType(KkGrid));
+      expect(r.devicePixelRatio, 1);
+      expect(_placed(r).map((({int column, int span, double left, double right}) c) => c.left), <double>[
+        0,
+        141,
+        283,
+        424,
+        565,
+        707,
+      ]);
+      for (final double ratio in <double>[0, -2, double.infinity, double.nan]) {
+        r.devicePixelRatio = ratio;
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: 'ratio $ratio');
+        expect(_placed(r)[1].left, 141, reason: 'ratio $ratio');
+      }
+    });
+  });
+
   group('packing', () {
     // In 4 columns: A takes 3, B needs 2 and wraps, C needs 1.
     List<Widget> abc() => <Widget>[
@@ -663,10 +867,66 @@ void main() {
   group('the grid specimens of the layout sheet', () {
     setUpAll(loadKkFonts);
 
+    Finder named(String type) => find.byWidgetPredicate((Widget w) => w.runtimeType.toString() == type);
+    RenderBox boxOf(Element element) => element.renderObject! as RenderBox;
+    Rect rect(RenderBox box) => box.localToGlobal(Offset.zero) & box.size;
+
+    /// Pumps the sheet [width] wide and checks the ruler of its three specimens, the last of which has [columns]
+    /// columns. Returns the tracks of that one, counted from its left edge.
+    Future<List<Rect>> expectRuled(WidgetTester tester, double width, int columns, {double ratio = 1}) async {
+      // On whole pixels the sums are exact.
+      final double slack = ratio == 1 ? 0 : 1e-9;
+      await pumpKkSheet(tester, const LayoutSheet(), width: width, pixelRatio: ratio);
+      expect(tester.takeException(), isNull, reason: 'sheet $width');
+      final Finder specimens = named('_GridSpecimen');
+      expect(specimens, findsNWidgets(3));
+      expect(tester.getSize(specimens.at(2)).width, width - 64);
+      late List<Rect> last;
+      for (final (int index, int count) in <(int, int)>[(0, 4), (1, 8), (2, columns)]) {
+        final String which = 'specimen $index of sheet $width';
+        final Finder specimen = specimens.at(index);
+        final Rect whole = tester.getRect(specimen);
+        // The ruler is the boxes filled with the colour of the grid lines: one a column, from the top of the
+        // specimen to its bottom, a gutter apart.
+        final Color ruled = KeikaiTheme.of(tester.element(specimen)).colors.grid;
+        final List<Rect> tracks = <Rect>[
+          for (final Element e
+              in find
+                  .descendant(
+                    of: specimen,
+                    matching: find.byWidgetPredicate((Widget w) => w is KkBox && w.fill == ruled),
+                  )
+                  .evaluate())
+            rect(boxOf(e)),
+        ]..sort((Rect a, Rect b) => a.left.compareTo(b.left));
+        expect(tracks, hasLength(count), reason: which);
+        expect(tracks.first.left, whole.left, reason: which);
+        expect(tracks.last.right, closeTo(whole.right, slack), reason: which);
+        for (int c = 0; c < count; c++) {
+          expect((tracks[c].top, tracks[c].bottom), (whole.top, whole.bottom), reason: 'track $c of $which');
+          if (c > 0) expect(tracks[c].left - tracks[c - 1].right, closeTo(8, slack), reason: 'track $c of $which');
+        }
+        // Every cell starts with the track of its first column and ends with the track of its last one.
+        final List<RenderBox> cells = <RenderBox>[
+          for (final Element e in find.descendant(of: specimen, matching: named('_GridCell')).evaluate()) boxOf(e),
+        ];
+        expect(cells, hasLength(8), reason: which);
+        for (int i = 0; i < cells.length; i++) {
+          final KkGridParentData placed = cells[i].parentData! as KkGridParentData;
+          final Rect cell = rect(cells[i]);
+          expect(cell.left, tracks[placed.column].left, reason: 'left edge of cell $i of $which');
+          expect(
+            cell.right,
+            closeTo(tracks[placed.column + placed.placedSpan - 1].right, slack),
+            reason: 'right edge of cell $i of $which',
+          );
+        }
+        last = <Rect>[for (final Rect track in tracks) track.shift(Offset(-whole.left, -whole.top))];
+      }
+      return last;
+    }
+
     testChecked('the column ruler behind the cells starts and ends where the cells do', (WidgetTester tester) async {
-      Finder named(String type) => find.byWidgetPredicate((Widget w) => w.runtimeType.toString() == type);
-      RenderBox boxOf(Element element) => element.renderObject! as RenderBox;
-      Rect rect(RenderBox box) => box.localToGlobal(Offset.zero) & box.size;
       // The full-width specimen is 64px narrower than the sheet. At the first width its columns divide evenly; at
       // the others they are 107.33, 72.67, 148.5 and 69.63px, which a grid shares out in whole pixels.
       for (final (double width, int columns) in <(double, int)>[
@@ -676,52 +936,22 @@ void main() {
         (2560, 16),
         (677, 8),
       ]) {
-        await pumpKkSheet(tester, const LayoutSheet(), width: width, pixelRatio: 1);
-        expect(tester.takeException(), isNull, reason: 'sheet $width');
-        final Finder specimens = named('_GridSpecimen');
-        expect(specimens, findsNWidgets(3));
-        expect(tester.getSize(specimens.at(2)).width, width - 64);
-        for (final (int index, int count) in <(int, int)>[(0, 4), (1, 8), (2, columns)]) {
-          final String which = 'specimen $index of sheet $width';
-          final Finder specimen = specimens.at(index);
-          final Rect whole = tester.getRect(specimen);
-          // The ruler is the boxes filled with the colour of the grid lines: one a column, from the top of the
-          // specimen to its bottom, a gutter apart.
-          final Color ruled = KeikaiTheme.of(tester.element(specimen)).colors.grid;
-          final List<Rect> tracks = <Rect>[
-            for (final Element e
-                in find
-                    .descendant(
-                      of: specimen,
-                      matching: find.byWidgetPredicate((Widget w) => w is KkBox && w.fill == ruled),
-                    )
-                    .evaluate())
-              rect(boxOf(e)),
-          ]..sort((Rect a, Rect b) => a.left.compareTo(b.left));
-          expect(tracks, hasLength(count), reason: which);
-          expect(tracks.first.left, whole.left, reason: which);
-          expect(tracks.last.right, whole.right, reason: which);
-          for (int c = 0; c < count; c++) {
-            expect((tracks[c].top, tracks[c].bottom), (whole.top, whole.bottom), reason: 'track $c of $which');
-            if (c > 0) expect(tracks[c].left - tracks[c - 1].right, 8, reason: 'track $c of $which');
-          }
-          // Every cell starts with the track of its first column and ends with the track of its last one.
-          final List<RenderBox> cells = <RenderBox>[
-            for (final Element e in find.descendant(of: specimen, matching: named('_GridCell')).evaluate()) boxOf(e),
-          ];
-          expect(cells, hasLength(8), reason: which);
-          for (int i = 0; i < cells.length; i++) {
-            final KkGridParentData placed = cells[i].parentData! as KkGridParentData;
-            final Rect cell = rect(cells[i]);
-            expect(cell.left, tracks[placed.column].left, reason: 'left edge of cell $i of $which');
-            expect(
-              cell.right,
-              tracks[placed.column + placed.placedSpan - 1].right,
-              reason: 'right edge of cell $i of $which',
-            );
-          }
+        final List<Rect> tracks = await expectRuled(tester, width, columns);
+        for (final Rect track in tracks) {
+          expect((track.left, track.right), (track.left.roundToDouble(), track.right.roundToDouble()));
         }
       }
+    });
+
+    testChecked('the ruler stays under the cells where the pixel ratio is not whole', (WidgetTester tester) async {
+      // 12 columns of 107.33px are 187.83 device pixels at a ratio of 1.75: grid and ruler share them out alike.
+      final List<Rect> tracks = await expectRuled(tester, 1440, 12, ratio: 1.75);
+      for (final Rect track in tracks) {
+        expect(track.left * 1.75, closeTo((track.left * 1.75).roundToDouble(), 1e-9));
+        expect(track.right * 1.75, closeTo((track.right * 1.75).roundToDouble(), 1e-9));
+      }
+      expect(tracks[1].left * 1.75, closeTo(202, 1e-9));
+      expect(tracks[11].left * 1.75, closeTo(2220, 1e-9));
     });
   });
 }
