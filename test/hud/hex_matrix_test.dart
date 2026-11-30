@@ -206,6 +206,73 @@ void main() {
         expect(first.label, 'N-00 0% NOMINAL');
         expect(first.flagsCollection.isButton, tappable);
         expect(first.hasAction(SemanticsAction.tap), tappable);
+
+        // The matrix is a node of its own, and what it holds are the cells themselves: the node that has the
+        // place of a cell in the list also has its label and its button, with nothing around it.
+        final SemanticsNode matrix = tester.getSemantics(find.byType(KkHexMatrix));
+        expect(matrix.rect.size, tester.getSize(find.byType(KkHexMatrix)), reason: '$columns columns');
+        final List<SemanticsNode> nodes = matrix.debugListChildrenInOrder(DebugSemanticsDumpOrder.traversalOrder);
+        expect(
+          <String>[for (final SemanticsNode node in nodes) node.getSemanticsData().label],
+          <String>[
+            for (final KkHexCell cell in cells)
+              if (!cell.isVoid) '${cell.id} ${cell.value} NOMINAL',
+          ],
+          reason: '$columns columns, tappable: $tappable',
+        );
+        for (final SemanticsNode node in nodes) {
+          final SemanticsData cell = node.getSemanticsData();
+          expect(node.sortKey, isA<OrdinalSortKey>(), reason: cell.label);
+          expect(cell.flagsCollection.isButton, tappable, reason: cell.label);
+          expect(cell.hasAction(SemanticsAction.tap), tappable, reason: cell.label);
+        }
+      }
+    }
+    semantics.dispose();
+  });
+
+  testWidgets('what lies over the box of the matrix does not come between its cells for a screen reader', (
+    WidgetTester tester,
+  ) async {
+    final SemanticsHandle semantics = tester.ensureSemantics();
+    for (final (int columns, int count) in <(int, int)>[(3, 9), (4, 12), (6, 12)]) {
+      for (final bool tappable in <bool>[true, false]) {
+        final List<KkHexCell> cells = _cells(count);
+        cells[4] = const KkHexCell.empty();
+        // The second row is half a cell further right than the first, which leaves a notch above its last cell.
+        final double width = columns * 68 - 4 + 34;
+        await pumpKk(
+          tester,
+          KkLayers(
+            children: <Widget>[
+              KkHexMatrix(columns: columns, cells: cells, onCellTap: tappable ? (KkHexCell cell) {} : null),
+              // Something to read in that notch: inside the box of the matrix, and on no cell.
+              KkPositioned(
+                left: width - 30,
+                top: 0,
+                width: 28,
+                height: 28,
+                child: Semantics(label: 'N-OVER', child: const KkBox()),
+              ),
+            ],
+          ),
+        );
+        final Rect matrix = tester.getRect(find.byType(KkHexMatrix));
+        final Rect over = tester.getRect(find.bySemanticsLabel('N-OVER'));
+        expect(matrix.width, width);
+        expect(matrix.contains(over.topLeft) && matrix.contains(over.bottomRight), isTrue);
+        for (final KkHexCell cell in cells) {
+          if (!cell.isVoid) expect(_cellRect(tester, cell.id).overlaps(over), isFalse, reason: cell.id);
+        }
+
+        // Taken by geometry together with the cells, it would be read somewhere among them, and the cells on
+        // either side of it would each be put in order on their own.
+        final SemanticsNode parent = tester.getSemantics(find.byType(KkHexMatrix)).parent!;
+        expect(_readingOrder(parent), <String>[
+          for (final KkHexCell cell in cells)
+            if (!cell.isVoid) cell.id,
+          'N-OVER',
+        ], reason: '$columns columns, tappable: $tappable');
       }
     }
     semantics.dispose();
