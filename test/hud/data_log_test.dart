@@ -499,6 +499,76 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('the wipe of a line runs from the moment the line arrived, whenever its row is built', (
+    WidgetTester tester,
+  ) async {
+    KkLogEntry line(int i) => KkLogEntry(id: i, time: '14:02:00Z', source: 'SEC-04', message: 'EVENT $i');
+    List<KkLogEntry> entries = <KkLogEntry>[for (int i = 0; i < 40; i++) line(i)];
+    late StateSetter rebuild;
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    Widget log() => StatefulBuilder(
+      builder: (BuildContext context, StateSetter setState) {
+        rebuild = setState;
+        return KkBox(
+          width: 600,
+          child: KkDataLog(entries: entries, maxHeight: 104, controller: controller, boot: false),
+        );
+      },
+    );
+    await pumpKk(tester, log(), motion: true);
+    Future<void> add(int i) async {
+      rebuild(() => entries = <KkLogEntry>[...entries, line(i)]);
+      await tester.pump();
+    }
+
+    Future<void> toEnd() async {
+      controller.jumpTo(entries.length * 26 - 104);
+      await tester.pump();
+    }
+
+    // The reader is at the top of the list, and a line arrives at its end, where no row is built.
+    controller.jumpTo(0);
+    await tester.pump();
+    await add(40);
+    expect(find.text('EVENT 40', skipOffstage: false), findsNothing);
+    // A minute later the reader goes there: the line is not new any more.
+    await tester.pump(const Duration(seconds: 60));
+    await toEnd();
+    expect(_shown(tester, 'EVENT 40'), 1);
+    expect(_rowFill(tester, 'EVENT 40')!.a, 0);
+
+    // A line that comes into view during its second is as far as it would be had it been in view all along.
+    controller.jumpTo(0);
+    await tester.pump();
+    await add(41);
+    await tester.pump(const Duration(milliseconds: 200));
+    await toEnd();
+    expect(_shown(tester, 'EVENT 41'), closeTo(0.4, 1e-9));
+    expect(_rowFill(tester, 'EVENT 41'), KkColors.standby.signalDim);
+    // Scrolled out of reach and back again, it has gone on meanwhile: at 0.7s the ground is clearing.
+    await tester.pump(const Duration(milliseconds: 100));
+    controller.jumpTo(0);
+    await tester.pump();
+    expect(find.text('EVENT 41', skipOffstage: false), findsNothing);
+    await tester.pump(const Duration(milliseconds: 400));
+    await toEnd();
+    expect(_shown(tester, 'EVENT 41'), 1);
+    expect(_rowFill(tester, 'EVENT 41')!.a, inExclusiveRange(0, 1));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_rowFill(tester, 'EVENT 41')!.a, 0);
+
+    // Motion goes off while a line is on its way: the line is there at once.
+    await add(42);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(_shown(tester, 'EVENT 42'), closeTo(0.4, 1e-9));
+    await pumpKk(tester, log());
+    expect(_shown(tester, 'EVENT 42'), 1);
+    expect(_rowFill(tester, 'EVENT 42')!.a, 0);
+    expect(tester.binding.hasScheduledFrame, isFalse, reason: 'nothing is left running');
+  });
+
   testWidgets('a line that repeats an earlier one is a new line: it wipes in and the log follows it', (
     WidgetTester tester,
   ) async {
