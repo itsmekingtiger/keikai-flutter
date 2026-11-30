@@ -748,18 +748,33 @@ void main() {
     expect(_shown(tester, 'RETRY 11'), 1);
     expect(_rowFill(tester, 'RETRY 11')!.a, 0);
 
-    // Lines are dropped and the log is not built again yet: the rows that scroll into view meanwhile are those
-    // of the list as the log last read it.
-    entries.removeRange(0, 8);
+    // Sixty lines, and the view at the last of them: the list keeps rows for what is in view and for 250px on
+    // either side of it, so the first lines have no row now.
+    rebuild(() => entries.addAll(<KkLogEntry>[for (int i = 13; i < 61; i++) line(i)]));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(entries, hasLength(60));
+    expect(controller.offset, 60 * 26 - 104);
+    expect(_messages(tester), <String>['EVENT 57', 'EVENT 58', 'EVENT 59', 'EVENT 60']);
+    expect(find.text('EVENT 0', skipOffstage: false), findsNothing);
+
+    // Lines are dropped and the log is not built again yet. The rows that the list has to build meanwhile, as
+    // they scroll into view, are those of the list as the log last read it: fourteen of them here, where the
+    // list of the owner has ten lines left.
+    entries.removeRange(0, 50);
     controller.jumpTo(0);
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(_messages(tester), <String>['EVENT 0', 'EVENT 1', 'EVENT 2', 'EVENT 3']);
+    expect(find.text('EVENT 9', skipOffstage: false), findsOneWidget);
+    expect(find.text('EVENT 51', skipOffstage: false), findsNothing);
     rebuild(() {});
     await tester.pump();
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(_messages(tester), <String>['EVENT 8', 'EVENT 9', 'RETRY 11', 'EVENT 12']);
+    expect(controller.position.maxScrollExtent, 10 * 26 - 104);
+    expect(_messages(tester), <String>['EVENT 51', 'EVENT 52', 'EVENT 53', 'EVENT 54']);
     await tester.pumpWidget(const SizedBox());
   });
 
