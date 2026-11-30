@@ -536,6 +536,76 @@ void main() {
       expect(rectOf(tester, 'a').width, 344);
     });
 
+    testChecked('a key, a step or a drag that cannot move the divider changes nothing', (WidgetTester tester) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      final FocusNode node = FocusNode();
+      addTearDown(node.dispose);
+      final List<double> log = <double>[];
+      KkSplit split(double initialRatio) => KkSplit(
+        focusNode: node,
+        onChanged: log.add,
+        initialRatio: initialRatio,
+        first: box('a'),
+        second: box('b'),
+      );
+      Future<void> tryEverything() async {
+        for (final LogicalKeyboardKey key in <LogicalKeyboardKey>[
+          LogicalKeyboardKey.arrowLeft,
+          LogicalKeyboardKey.arrowRight,
+          LogicalKeyboardKey.home,
+          LogicalKeyboardKey.end,
+        ]) {
+          await tester.sendKeyEvent(key);
+        }
+        tester.semantics.increase(find.semantics.byLabel('Split'));
+        tester.semantics.decrease(find.semantics.byLabel('Split'));
+        await tester.drag(_handle, const Offset(30, 0));
+        await tester.drag(_handle, const Offset(-30, 0));
+        await tester.pump();
+        await _settle(tester);
+      }
+
+      await _pump(tester, split(0.3), size: const Size(408, 100));
+      expect(rectOf(tester, 'a').width, 120);
+      // 92 to share and the two minimums need 96: there is one place to be.
+      await _pump(tester, split(0.3), size: const Size(100, 100));
+      expect(rectOf(tester, 'a').width, 48);
+      node.requestFocus();
+      await tester.pump();
+      await tryEverything();
+      expect(rectOf(tester, 'a').width, 48);
+      expect(log, isEmpty);
+      // With room again the divider is back where it had been put.
+      await _pump(tester, split(0.3), size: const Size(408, 100));
+      expect(rectOf(tester, 'a').width, 120);
+      semantics.dispose();
+    });
+
+    testChecked('at a minimum the divider only moves away from it', (WidgetTester tester) async {
+      final FocusNode node = FocusNode();
+      addTearDown(node.dispose);
+      final List<double> log = <double>[];
+      // Parked at the first pane's minimum: 48 of 392, though the share is 0.
+      await _pump(
+        tester,
+        KkSplit(focusNode: node, onChanged: log.add, initialRatio: 0, first: box('a'), second: box('b')),
+      );
+      expect(rectOf(tester, 'a').width, 48);
+      node.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.home);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.drag(_handle, const Offset(-20, 0));
+      await tester.pump();
+      expect(rectOf(tester, 'a').width, 48);
+      expect(log, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(rectOf(tester, 'a').width, 52);
+      expect(log, <double>[52 / 392]);
+      await _settle(tester);
+    });
+
     testChecked('a vertical split uses up and down', (WidgetTester tester) async {
       final FocusNode node = FocusNode();
       addTearDown(node.dispose);

@@ -124,7 +124,11 @@ class _KkSplitState extends State<KkSplit> {
   void _setExtent(double extent) {
     final RenderKkSplit? r = _render;
     if (r == null || r.available <= 0) return;
-    _setRatio(r.clampFirst(extent) / r.available);
+    final double next = r.clampFirst(extent);
+    // Where the divider cannot follow, nothing has changed: the share stays
+    // what it was, for the day there is room again, and no one is told.
+    if (next == _extentNow(r)) return;
+    _setRatio(next / r.available);
   }
 
   /// The first pane's extent for the current ratio. This reads the ratio, not
