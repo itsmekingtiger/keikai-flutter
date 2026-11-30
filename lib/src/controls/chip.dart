@@ -193,7 +193,19 @@ class KkChip extends StatelessWidget {
                   ),
                 ),
               if (cjkWord != null && cjkWord.isNotEmpty) KkText.cjk(cjkWord, size: 13, color: ink, squeeze: 0.8),
-              if (label.isNotEmpty) KkText.en(label, size: 13, weight: FontWeight.w600, spacing: 0.08, color: ink),
+              // The label is the part that gives way when the chip is offered
+              // less room than it needs, so the remove button stays inside.
+              if (label.isNotEmpty)
+                KkFlexible(
+                  child: KkText.en(
+                    label,
+                    size: 13,
+                    weight: FontWeight.w600,
+                    spacing: 0.08,
+                    color: ink,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               if (isInput) _ChipRemove(onPressed: enabled ? remove : null, label: removeLabel, colors: c, metrics: m),
             ],
           ),
