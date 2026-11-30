@@ -34,7 +34,10 @@ class KkLayers extends MultiChildRenderObjectWidget {
 
   final Alignment alignment;
 
-  /// Force children that are not positioned to fill the incoming constraints.
+  /// Force children that are not positioned to fill the incoming constraints,
+  /// on each axis that is bounded. On an axis that is not (the height in a
+  /// column or a vertical scroll view, the width in a row) they keep their
+  /// own size.
   final bool expand;
   final Clip clip;
 
@@ -212,10 +215,17 @@ class RenderKkLayers extends RenderBox
   @override
   double computeMaxIntrinsicHeight(double width) => _intrinsic((RenderBox c) => c.getMaxIntrinsicHeight(width));
 
-  /// What a child that is not positioned is given.
-  BoxConstraints _looseFor(BoxConstraints constraints) =>
-      _expand && constraints.isSatisfiedBy(constraints.biggest) && constraints.biggest.isFinite
-      ? BoxConstraints.tight(constraints.biggest)
+  /// What a child that is not positioned is given. With [expand] it has to
+  /// fill every axis that is bounded, each on its own: a stack that is given a
+  /// width and no limit to its height still makes its children as wide as it
+  /// is itself.
+  BoxConstraints _looseFor(BoxConstraints constraints) => _expand
+      ? BoxConstraints(
+          minWidth: constraints.hasBoundedWidth ? constraints.maxWidth : 0,
+          maxWidth: constraints.maxWidth,
+          minHeight: constraints.hasBoundedHeight ? constraints.maxHeight : 0,
+          maxHeight: constraints.maxHeight,
+        )
       : constraints.loosen();
 
   Size _computeSize(BoxConstraints constraints, ChildLayouter layoutChild) {

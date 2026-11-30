@@ -86,6 +86,89 @@ void main() {
       expect(rectOf(tester, 'a').size, const Size(800, 600));
     });
 
+    testChecked('expand fills each bounded axis on its own', (WidgetTester tester) async {
+      // The stack under the constraints [c], with the axis [free] left open: a
+      // width and no height is what a column or a vertical scroll view gives,
+      // a height and no width what a row of fixed height gives.
+      Future<RenderKkLayers> pump(BoxConstraints c, Axis free, List<Widget> children, {Alignment? alignment}) async {
+        await pumpRaw(
+          tester,
+          ConstrainedBox(
+            constraints: c,
+            child: UnconstrainedBox(
+              alignment: Alignment.topLeft,
+              constrainedAxis: flipAxis(free),
+              child: KkLayers(
+                key: const ValueKey<String>('l'),
+                expand: true,
+                alignment: alignment ?? Alignment.topLeft,
+                children: children,
+              ),
+            ),
+          ),
+        );
+        return tester.renderObject<RenderKkLayers>(byId('l'));
+      }
+
+      // A fixed width and no limit to the height.
+      RenderKkLayers r = await pump(const BoxConstraints.tightFor(width: 300), Axis.vertical, <Widget>[
+        box('a', 10, 10),
+      ]);
+      expect(r.constraints, const BoxConstraints(minWidth: 300, maxWidth: 300));
+      expect(rectOf(tester, 'a').size, const Size(300, 10));
+      expect(r.size, const Size(300, 10));
+      expect(r.getDryLayout(r.constraints), r.size);
+      // A width that is only a maximum is filled as well, as it is when the
+      // height is limited too.
+      r = await pump(const BoxConstraints(maxWidth: 300), Axis.vertical, <Widget>[box('a', 10, 10)]);
+      expect(r.constraints, const BoxConstraints(maxWidth: 300));
+      expect(rectOf(tester, 'a').size, const Size(300, 10));
+      expect(r.size, const Size(300, 10));
+      // A fixed height and no limit to the width.
+      r = await pump(const BoxConstraints.tightFor(height: 100), Axis.horizontal, <Widget>[box('a', 10, 10)]);
+      expect(r.constraints, const BoxConstraints(minHeight: 100, maxHeight: 100));
+      expect(rectOf(tester, 'a').size, const Size(10, 100));
+      expect(r.size, const Size(10, 100));
+      expect(r.getDryLayout(r.constraints), r.size);
+      r = await pump(const BoxConstraints(maxHeight: 100), Axis.horizontal, <Widget>[box('a', 10, 10)]);
+      expect(rectOf(tester, 'a').size, const Size(10, 100));
+      expect(r.size, const Size(10, 100));
+      // On the open axis the stack is as large as its largest child and the
+      // alignment places the others. A positioned child is not stretched.
+      r = await pump(const BoxConstraints.tightFor(width: 300), Axis.vertical, <Widget>[
+        box('a', 10, 10),
+        box('b', 20, 30),
+        KkPositioned(right: 0, bottom: 0, child: box('p', 5, 5)),
+      ], alignment: Alignment.bottomRight);
+      expect(r.size, const Size(300, 30));
+      expect(rectOf(tester, 'a'), const Rect.fromLTWH(0, 20, 300, 10));
+      expect(rectOf(tester, 'b'), const Rect.fromLTWH(0, 0, 300, 30));
+      expect(rectOf(tester, 'p'), const Rect.fromLTWH(295, 25, 5, 5));
+      // The baseline is that of the child as it is laid out: at its full width.
+      r = await pump(const BoxConstraints.tightFor(width: 100), Axis.vertical, <Widget>[
+        Text('A' * 8, key: const ValueKey<String>('t'), style: testStyle(20)),
+      ]);
+      expect(rectOf(tester, 't').size, const Size(100, 40));
+      expect(baselineOf(r), closeTo(15, 1e-6));
+    });
+
+    testChecked('expand leaves children alone where neither axis is bounded', (WidgetTester tester) async {
+      await pumpRaw(
+        tester,
+        UnconstrainedBox(
+          alignment: Alignment.topLeft,
+          child: KkLayers(
+            key: const ValueKey<String>('l'),
+            expand: true,
+            children: <Widget>[box('a', 10, 10), box('b', 30, 20)],
+          ),
+        ),
+      );
+      expect(rectOf(tester, 'l').size, const Size(30, 20));
+      expect(rectOf(tester, 'a').size, const Size(10, 10));
+      expect(rectOf(tester, 'b').size, const Size(30, 20));
+    });
+
     testChecked('respects the minimum size of the incoming constraints', (WidgetTester tester) async {
       await pumpRaw(
         tester,
