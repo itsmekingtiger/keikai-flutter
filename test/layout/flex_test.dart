@@ -878,6 +878,33 @@ void main() {
       expect(rectOf(tester, 'tall'), const Rect.fromLTWH(50, 0, 10, 60));
     });
 
+    testChecked('makes a column wider from inside a box of a fixed height', (WidgetTester tester) async {
+      // A column in a free width is as wide as its widest child, here the
+      // 200px box, and stretches the rest to that: the text is held to 200
+      // by 40 until it is the wider one.
+      Widget build(String text) => KkColumn(
+        key: const ValueKey<String>('column'),
+        shrinkWrap: true,
+        children: <Widget>[
+          box('wide', 200, 10),
+          SizedBox(
+            height: 40,
+            child: Text(text, key: const ValueKey<String>('text'), style: testStyle(10)),
+          ),
+        ],
+      );
+      await pumpRaw(tester, build('A'));
+      expect(rectOf(tester, 'column'), const Rect.fromLTWH(0, 0, 200, 50));
+      expect(rectOf(tester, 'text'), const Rect.fromLTWH(0, 10, 200, 40));
+      await pumpRaw(tester, build('A' * 30));
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'column'), const Rect.fromLTWH(0, 0, 300, 50));
+      expect(rectOf(tester, 'wide'), const Rect.fromLTWH(0, 0, 300, 10));
+      expect(rectOf(tester, 'text'), const Rect.fromLTWH(0, 10, 300, 40));
+      await pumpRaw(tester, build('A'));
+      expect(rectOf(tester, 'column'), const Rect.fromLTWH(0, 0, 200, 50));
+    });
+
     testChecked('keeps a change to itself in a flex that never measured it', (WidgetTester tester) async {
       // A column of an exact width lays nothing out twice. The body is told
       // its size and nothing was found from what it wanted, so what changes

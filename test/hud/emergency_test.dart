@@ -147,6 +147,53 @@ void main() {
     expect(tester.widget<Text>(find.text('ACKNOWLEDGE')).style!.color, KkColors.standby.onFill);
   });
 
+  testWidgets('says the alarm once; its actions stay nodes of their own', (WidgetTester tester) async {
+    final SemanticsHandle handle = tester.ensureSemantics();
+    const String said = 'E-4127, 緊急停止, emergency stop, coolant low';
+    int pressed = 0;
+    await pumpKk(
+      tester,
+      KkEmergency(
+        inline: true,
+        code: 'E-4127',
+        cjk: '緊急停止',
+        en: 'emergency stop',
+        sub: 'coolant low',
+        actions: <Widget>[KkButton(label: 'acknowledge', onPressed: () => pressed++)],
+      ),
+    );
+    // Neither the two marquees nor the lines that are drawn on the plate come after the label a second time.
+    expect(find.byType(KkMarquee), findsNWidgets(2));
+    expect(tester.getSemantics(find.byType(KkEmergency)), isSemantics(label: said, isLiveRegion: true));
+    expect(find.bySemanticsLabel(RegExp('緊急停止')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('E-4127')), findsOneWidget);
+    // The action is a button under the alarm.
+    expect(
+      tester.getSemantics(find.text('ACKNOWLEDGE')),
+      isSemantics(label: 'ACKNOWLEDGE', isButton: true, hasTapAction: true),
+    );
+    expect(tester.getSemantics(find.text('ACKNOWLEDGE')).parent, tester.getSemantics(find.byType(KkEmergency)));
+    await tester.tap(find.byType(KkButton));
+    expect(pressed, 1);
+
+    // The same over the whole screen, and with a marquee of its own.
+    await _raise(tester, size: const Size(800, 600));
+    expect(
+      tester.getSemantics(find.byType(KkEmergency)),
+      isSemantics(label: 'E-4127 · SEC-04, 緊急停止, emergency stop, 冷却水圧 低下 · 14:02:31Z', isLiveRegion: true),
+    );
+    await tester.tap(find.byType(KkButton));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(KkEmergency), findsNothing);
+    await pumpKk(
+      tester,
+      const KkEmergency(inline: true, cjk: '緊急停止', marquee: 'CRITICAL — COOLANT PRESSURE LOW  ///  SEC-04'),
+    );
+    expect(tester.getSemantics(find.byType(KkEmergency)), isSemantics(label: '緊急停止', isLiveRegion: true));
+    handle.dispose();
+  });
+
   testWidgets('showKkEmergency covers the screen and only an action closes it', (WidgetTester tester) async {
     String? result;
     await pumpKk(

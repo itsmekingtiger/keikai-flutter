@@ -67,6 +67,13 @@ class KkBox extends SingleChildRenderObjectWidget {
   /// Clip the child to the box inside its border, as CSS `overflow: hidden`
   /// clips to the padding box: a child that overflows covers the [padding]
   /// and never the border.
+  ///
+  /// Along a border the edge of the clip is anti-aliased, as the border is.
+  /// Where it falls between two pixels, the child gets the part of each pixel
+  /// that the border leaves, on all four sides alike. A box without a border
+  /// is clipped at its outline with a hard edge, which goes to the nearest
+  /// whole pixel: boxes side by side then cut what overflows at one and the
+  /// same pixel edge.
   final bool clip;
 
   /// Whether the box itself takes pointer events. Defaults to true when it has
@@ -370,11 +377,37 @@ class RenderKkBox extends RenderBox with RenderObjectWithChildMixin<RenderBox> {
     if (_clip && child != null) {
       // The border is painted under the child, so the clip keeps the child
       // off it.
+      //
+      // With a border, the edge of the clip is the inner edge of the border,
+      // which is anti-aliased. It lies between two pixels wherever the box
+      // does, and at a pixel ratio such as 1.5 for any border of 1. The clip
+      // is anti-aliased there as well, so the child gets the part of every
+      // pixel that the border leaves. A hard edge moves to the nearest whole
+      // pixel instead. Where it moved inward it took the outermost pixels
+      // from a child that overflowed nowhere, and where it moved outward it
+      // let a child that did overflow paint over the border's part of them.
+      // An edge halfway between two pixels moves down or to the right, so one
+      // box had both, on opposite sides. On whole pixels the two kinds of
+      // clip are the same.
+      //
+      // Skia blends by coverage and counts the part twice for a child whose
+      // own edge lies on the clip: the child's share of such a pixel comes
+      // out smaller than without a clip, by a quarter of the pixel at most,
+      // on all four sides alike. Impeller samples every pixel several times
+      // and shows no difference.
+      //
+      // Without a border the clip is the outline of the box, and it stays
+      // hard. Boxes side by side share that edge, and their hard edges move
+      // to the same whole pixel: what overflows in one ends where the next
+      // begins. Two anti-aliased edges would let the ground show through
+      // between them. A table has one such box for every cell, and a hard
+      // rectangle is the clip that costs a renderer least.
       _clipLayer.layer = context.pushClipRect(
         needsCompositing,
         offset,
         _clipRect,
         _paintChild,
+        clipBehavior: (d?.edges.isNone ?? true) ? Clip.hardEdge : Clip.antiAlias,
         oldLayer: _clipLayer.layer,
       );
     } else {

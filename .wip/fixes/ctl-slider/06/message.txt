@@ -1,0 +1,3 @@
+Treat empty strings in KkSlider as parts that are not given
+
+The slider tested its title, subtitle and unit for null only. An empty title kept its text and its gap, so the subtitle was indented and the head a little taller, and a slider with nothing but empty strings grew a blank head line above the track. For screen readers an empty subtitle or semantic label hid the name behind it, and an empty unit left a space after the value. An empty string now counts as not given, as it does in KkLabel.

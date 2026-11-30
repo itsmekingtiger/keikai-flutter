@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import '../foundation/colors.dart';
@@ -121,6 +123,9 @@ class KkConsensus extends StatelessWidget {
   final List<KkVoter> voters;
 
   /// How many go votes pass the poll. Defaults to a simple majority.
+  ///
+  /// It is taken as given, and at least one. A quorum that is larger than the
+  /// number of [voters] cannot be reached, so such a poll is no-go.
   final int? quorum;
 
   /// Overrides the computed result.
@@ -136,16 +141,17 @@ class KkConsensus extends StatelessWidget {
   /// Wipe in when first shown.
   final bool boot;
 
-  /// The number of go votes needed for [count] voters: [quorum] when given
-  /// (kept between 1 and [count]), else a simple majority.
-  static int quorumFor(int count, {int? quorum}) {
-    if (count <= 0) return 1;
-    return (quorum ?? count ~/ 2 + 1).clamp(1, count);
-  }
+  /// The number of go votes needed for [count] voters: [quorum] when given,
+  /// else a simple majority, and never less than one.
+  ///
+  /// A given quorum is not lowered to the number of voters. Fewer voters than
+  /// the rule asks for cannot pass the poll, any more than a channel that is
+  /// listed and does not answer can.
+  static int quorumFor(int count, {int? quorum}) => math.max(1, quorum ?? math.max(0, count) ~/ 2 + 1);
 
   /// The result of a poll: [KkVote.go] once [quorum] channels say go,
   /// [KkVote.nogo] once the go and waiting votes together cannot reach it,
-  /// [KkVote.wait] otherwise.
+  /// [KkVote.wait] otherwise. A poll with nobody to ask yet waits.
   static KkVote resultOf(Iterable<KkVote> votes, {int? quorum}) {
     int count = 0;
     int go = 0;
@@ -188,9 +194,11 @@ class KkConsensus extends StatelessWidget {
     };
     final Color bandInk = outcome == KkVote.wait ? c.ink : c.onFill;
 
+    // The texts of the head say what the poll is about and every channel
+    // says its own verdict. The result is the value of the poll: the band
+    // that draws it is kept out of semantics, or it would be said twice.
     return Semantics(
       container: true,
-      label: <String>[?cjk, ?en].join(' '),
       value: '${words.$2}, $ruleText, $tallyText',
       child: KkWidgetFrame(
         cjk: cjk,
@@ -213,21 +221,23 @@ class KkConsensus extends StatelessWidget {
               ),
             KkBox(
               padding: EdgeInsets.all(m.space3),
-              child: KkBlink(
-                enabled: outcome == KkVote.wait,
-                child: KkBox(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  fill: bandFill,
-                  clip: true,
-                  child: KkRow(
-                    gap: m.space3,
-                    children: <Widget>[
-                      KkText.cjk(words.$1, size: 30, color: bandInk, squeeze: 0.8),
-                      KkText.en(words.$2, size: 13, height: 1.55, color: bandInk),
-                      KkText.num(ruleText, size: 11, weight: FontWeight.w600, color: kkFade(bandInk, 0.85)),
-                      const KkSpacer(),
-                      KkText.num(tallyText, size: 12, weight: FontWeight.w600, color: bandInk),
-                    ],
+              child: ExcludeSemantics(
+                child: KkBlink(
+                  enabled: outcome == KkVote.wait,
+                  child: KkBox(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    fill: bandFill,
+                    clip: true,
+                    child: KkRow(
+                      gap: m.space3,
+                      children: <Widget>[
+                        KkText.cjk(words.$1, size: 30, color: bandInk, squeeze: 0.8),
+                        KkText.en(words.$2, size: 13, height: 1.55, color: bandInk),
+                        KkText.num(ruleText, size: 11, weight: FontWeight.w600, color: kkFade(bandInk, 0.85)),
+                        const KkSpacer(),
+                        KkText.num(tallyText, size: 12, weight: FontWeight.w600, color: bandInk),
+                      ],
+                    ),
                   ),
                 ),
               ),

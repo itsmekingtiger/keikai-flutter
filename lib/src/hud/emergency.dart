@@ -91,6 +91,10 @@ class KkEmergency extends StatelessWidget {
   /// plate can be is scaled down to that width.
   static Widget _line(Widget child) => FittedBox(fit: BoxFit.scaleDown, child: child);
 
+  /// A line of text on the plate. A screen reader has it from the label of
+  /// the alarm, so it is not said a second time.
+  static Widget _said(Widget text) => ExcludeSemantics(child: _line(text));
+
   @override
   Widget build(BuildContext context) {
     final KeikaiThemeData theme = KeikaiTheme.of(context);
@@ -126,15 +130,12 @@ class KkEmergency extends StatelessWidget {
                 gap: m.space2,
                 cross: KkCrossAlign.center,
                 children: <Widget>[
-                  if (id != null)
-                    _line(KkText.num(id, size: 13, weight: FontWeight.w600, spacing: 0.08, color: ink)),
-                  _line(KkText.cjk(cjk, size: inline ? 88 : 120, color: ink, squeeze: squeeze)),
+                  if (id != null) _said(KkText.num(id, size: 13, weight: FontWeight.w600, spacing: 0.08, color: ink)),
+                  _said(KkText.cjk(cjk, size: inline ? 88 : 120, color: ink, squeeze: squeeze)),
                   if (latin != null)
-                    _line(
-                      KkText.en(latin, size: inline ? 24 : 30, weight: FontWeight.w800, spacing: 0.12, color: ink),
-                    ),
+                    _said(KkText.en(latin, size: inline ? 24 : 30, weight: FontWeight.w800, spacing: 0.12, color: ink)),
                   if (detail != null)
-                    _line(KkText.num(detail, size: 13, weight: FontWeight.w500, height: 1.4, color: ink)),
+                    _said(KkText.num(detail, size: 13, weight: FontWeight.w500, height: 1.4, color: ink)),
                   if (actions.isNotEmpty)
                     KkBox(
                       padding: EdgeInsets.only(top: m.space2),
@@ -160,18 +161,20 @@ class KkEmergency extends StatelessWidget {
           KkPositioned.fill(child: KkBox(fill: kkFade(c.alertDeep, 0.72))),
           KkPositioned(left: 0, right: 0, top: m.space6, height: m.space6, child: band()),
           KkPositioned(left: 0, right: 0, bottom: m.space6, height: m.space6, child: band()),
+          // The marquees run the alarm past the eye, twice and without end. A
+          // screen reader has it from the label.
           if (ticker.isNotEmpty) ...<Widget>[
             KkPositioned(
               left: 0,
               right: 0,
               top: m.space12 + m.space2,
-              child: KkMarquee(ticker, style: tickerStyle),
+              child: ExcludeSemantics(child: KkMarquee(ticker, style: tickerStyle)),
             ),
             KkPositioned(
               left: 0,
               right: 0,
               bottom: m.space12 + m.space2,
-              child: KkMarquee(ticker, style: tickerStyle, reverse: true),
+              child: ExcludeSemantics(child: KkMarquee(ticker, style: tickerStyle, reverse: true)),
             ),
           ],
           // Full width; as tall as the screen when it covers it, else as tall
@@ -286,7 +289,7 @@ class _RenderKkPlateFit extends RenderProxyBox {
     if (c == null || _scale <= 0) {
       _layer.layer = null;
     } else if (_scale == 1) {
-      // Nothing to scale: the plate is painted where it is, on whole pixels.
+      // Nothing to scale: the plate is painted as it is, without a layer.
       _layer.layer = null;
       context.paintChild(c, offset + _origin);
     } else {

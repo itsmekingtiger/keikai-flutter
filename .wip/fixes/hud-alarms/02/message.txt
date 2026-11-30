@@ -1,0 +1,3 @@
+Scale a line of KkEmergency's plate down when it is too wide for it
+
+The headline and the Latin line are set at fixed sizes and were simply cut where the plate could not be as wide as they are, so on a phone held upright the alarm showed half of its headline. Every line of the plate, the row of actions included, is now laid out at its own width and scaled down to the plate's width when it is wider. Lines that fit keep their size, so the detail lines and the buttons stay full size on a phone.

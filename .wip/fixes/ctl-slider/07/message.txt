@@ -1,0 +1,3 @@
+Announce KkSlider's stepped values as the value will then read
+
+The semantics value carried the unit, but increasedValue and decreasedValue were the bare numbers, so a screen reader that announces them at the step said "040 dB" and then "041". They were also worked out without the divisions, one last digit beside the value a step really gives, which rounds to another text here and there. All three now go through one wording, and the values a step away are taken the way the step takes them.

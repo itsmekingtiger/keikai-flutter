@@ -278,7 +278,7 @@ class _RenderKkPlateFit extends RenderProxyBox {
     if (c == null || _scale <= 0) {
       _layer.layer = null;
     } else if (_scale == 1) {
-      // Nothing to scale: the plate is painted where it is, on whole pixels.
+      // Nothing to scale: the plate is painted as it is, without a layer.
       _layer.layer = null;
       context.paintChild(c, offset + _origin);
     } else {

@@ -66,7 +66,7 @@ Each group goes fix, attack (a second agent tries to break the fixes), repair. S
 (ids 0-42), `found2.json` (100-137), `found3.json` (200-262). Stage results: `wf/stage_results.json`
 (key `<workflow id>|<label>`), state of the stopped runs in `wf/stage_state_1127.json`.
 
-Landed on main (all three stages done): motion-core (14), scroll (6), flex (5 fixes, attack still owed),
+Landed on main (all three stages done): motion-core (14), scroll (6), flex (5 fixes + 2 repairs),
 pressable (8), hud-readouts (10), theme-app (4), painting (15), and on 11-30 effects (6), grid (6),
 hud-panel (13), ctl-plates (9), tokens-colors (4), screen-split (14), text-frame (5, attack found nothing), hud-matrix-log (12), ctl-choice (15 + 2 by hand);
 goldens regenerated after each batch.
@@ -76,7 +76,6 @@ Not landed, in WORK and in `$O/fixes` (state at 11-30 16:35 UTC, see section 11 
 | group | files | snapshots | done | next |
 | --- | --- | --- | --- | --- |
 | box-layers | lib/src/layout/box.dart, layers.dart | 01-02 | fix, attack (1 low problem) | repair running in fix-7a lane 1 |
-| flex | lib/src/layout/flex.dart | 01+ (repair of the five fixes on main) | fix (on main), attack (2 problems) | repair running in fix-7a lane 2 |
 | hud-alarms | lib/src/hud/... | none yet | - | fix running in fix-7b lane 1, attack, repair |
 | ctl-slider | lib/src/controls/slider.dart, ... | none yet | - | fix running in fix-7b lane 2, attack, repair |
 
@@ -333,4 +332,38 @@ made by `test/example/capture_test.dart` with `--update-goldens` and `tool/assem
 - box-layers (fix done, attack 1 low problem, repair running): its clip fix changes charts_sheet x2,
   shell_sheet x2, table_sheet x2 and probably app_log and hud_sheet by single pixel rows (a clipped, bordered
   box no longer lets its child cover the border's half-covered inner row).
+
+### 11.8 flex repair landed (17:24 UTC)
+
+- main = f5c7d79: flex repair 01-02 (9d8d97e, f5c7d79), no golden changes. Analyze clean, 2,499 tests.
+- What the repair did (important for what comes next): the stretch stays EXACT (so content still fills), and
+  the flex asks for the baseline of every child that it measured and then gave other constraints; the
+  framework hands layout marks on across relayout boundaries from a box whose baseline was asked
+  (RenderBox.markNeedsLayout: `_layoutCacheStorage.clear() && parent != null` -> markParentNeedsLayout). While a
+  flex is laying a child out again, flexes inside it ask all their children whose constraints differ (private
+  static counter `_layingOutAgain` in flex.dart). Fuzzed: 0 stale layouts in about 90,000 changes.
+- Follow-up group "stretch-follow" (layout fundamentals; attack the mechanism of flex/02 a second time there):
+  20. lib/src/hud/fill_column.dart: RenderKkFillColumn answers a baseline query from the head and never asks
+      the body it holds to an exact size: two KkExpanded panels in KkRow(cross: stretch) inside a KkScroll,
+      body grows from 1 line to 18, row stays 186 (fresh 354). Tried fix: ask every child, return the first
+      answer; whole file `N/flexfuzz/fill_column_suggested.dart` (based on the file at 16:49).
+  21. lib/src/layout/split.dart: RenderKkSplit has no computeDistanceToActualBaseline, so a KkSplit as a
+      stretched flex child stays stale (row 40, fresh 60): ask both panes, return null.
+  22. With that mechanism KkSplit and KkScreen can stretch to an EXACT extent again and still follow their
+      content: this replaces follow-up 12 (least-extent fill). The growth tests (split_test.dart:761,
+      screen_test.dart:406) must keep passing; the tests and docs that pin the least extent change (see 11.3).
+  23. Other multi-child boxes that give children exact sizes without asking their baseline: KkScreen, KkGrid
+      cells, the table boxes, the heading's stem, hug.dart. Survey them.
+  24. lib/src/layout/conveniences.dart: RenderKkAspect goes stale on its own (`c.layout(BoxConstraints.tight
+      (size))` after measuring, without parentUsesSize): UnconstrainedBox > KkAspect(ratio: 2, child:
+      SizedBox(width: 16, height: h)), h 10 -> 16 stays 20x10, fresh 32x16.
+  25. Cost: a registered subtree hands on every layout mark. A ListView inside a box of fixed cross size that a
+      flex stretched lays that flex out on every scroll tick (its scroll offset marks layout). Find a barrier:
+      a viewport that is sized by its parent need not hand scroll marks on (a box above it that answers a
+      baseline query without asking the viewport), and measure the cost before and after.
+  26. The counter `_layingOutAgain` is private to flex.dart; boxes that lay a child out twice (fill column in a
+      free width, hug.dart, heading stem, KkAspect) cannot tell the flexes inside them. Make it a shared
+      package-private helper if they get the same treatment.
+  27. Housekeeping: the KkAlertBar regression test sits in test/layout/flex_test.dart (group 'KkAlertBar, whose
+      words are stretched between its end blocks'); it belongs in test/hud/alert_bar_test.dart.
 

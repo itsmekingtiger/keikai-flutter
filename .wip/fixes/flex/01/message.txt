@@ -1,3 +1,0 @@
-Keep the main-axis range of RenderKkFlex's children in its last pass
-
-After sharing the free space again, the flex laid every stretched child out a last time at exactly the main size it had. A loose flexible child whose width follows its height stayed as narrow as it was before it was stretched, and a child held to an exact size on both axes became a relayout boundary, so the flex was not laid out again when its content changed. A flexible child is now stretched within its share and a child with its own main size within the size it has, which still ends the passes.

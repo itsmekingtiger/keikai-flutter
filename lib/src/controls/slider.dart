@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -15,6 +17,10 @@ import '../painting/text.dart';
 import '../widgets/pressable.dart';
 import '../widgets/text.dart';
 import 'control_style.dart';
+
+/// [text], or null when it is empty: an empty string is nothing to show and
+/// gets no slot, gap or line of its own.
+String? _given(String? text) => (text == null || text.isEmpty) ? null : text;
 
 /// A labelled position under a [KkSlider].
 @immutable
@@ -33,10 +39,23 @@ class KkSliderMark {
 /// The head shows a bilingual label and the live value in mono; the track is
 /// 8px segments, lit in signal up to the value; the thumb is an 8 × 22 bar.
 /// Drag or tap the track, or use the keyboard: arrows move one step, Page
-/// Up / Down ten, Home and End jump to the ends.
+/// Up / Down ten, Home and End jump to the ends. Where the focus is moved
+/// with a directional pad ([NavigationMode.directional]) only the left and
+/// right arrows step: up and down move the focus on.
+///
+/// A press on the track takes the keyboard focus, so the keys go on from where
+/// the pointer left the thumb. The focus ring shows only for keyboard focus:
+/// after a key press, not after a press of a pointer.
 ///
 /// The slider takes the width it is offered; where the width is unbounded
-/// (in a row) it is [minWidth] wide.
+/// (in a row) it is [minWidth] wide, or as wide as its head when that is more.
+///
+/// The value in the head keeps its width. A label that is too long for the
+/// room beside it gives way: its Latin words wrap under themselves, and a
+/// label that still does not fit is cut before the value.
+///
+/// A title, subtitle, unit or semantic label that is an empty string counts
+/// as not given.
 class KkSlider extends StatefulWidget {
   const KkSlider({
     super.key,
@@ -76,7 +95,9 @@ class KkSlider extends StatefulWidget {
   /// the release of the pointer, and after a keyboard or screen-reader step.
   ///
   /// Every [onChangeStart] is followed by one [onChangeEnd], except when the
-  /// slider is disabled or removed while a pointer is still on it.
+  /// slider is removed while a pointer is still on it. A slider that is
+  /// disabled under the pointer ends the gesture there, and reports the end
+  /// after that frame with the last value the pointer set.
   final ValueChanged<double>? onChangeEnd;
   final double min;
   final double max;
@@ -105,10 +126,14 @@ class KkSlider extends StatefulWidget {
   /// last right-aligned, the rest centred.
   final List<KkSliderMark>? marks;
   final bool enabled;
+
+  /// The node that holds the slider's keyboard focus. Without one the slider
+  /// keeps a node of its own.
   final FocusNode? focusNode;
   final bool autofocus;
 
-  /// Names the slider for screen readers. Defaults to [en].
+  /// Names the slider for screen readers. Defaults to [en], and to [cjk]
+  /// where there is no [en].
   final String? semanticLabel;
 
   /// The slider is never narrower than this (when it has the room).
@@ -162,7 +187,15 @@ class _KkSliderState extends State<KkSlider> {
 
   final GlobalKey _trackKey = GlobalKey();
   bool _hovered = false;
-  bool _focused = false;
+
+  /// Whether the focus ring shows: the slider has the focus and the focus
+  /// came from the keyboard.
+  bool _ring = false;
+
+  /// The node of a slider that was not given one.
+  FocusNode? _ownNode;
+
+  FocusNode get _node => widget.focusNode ?? (_ownNode ??= FocusNode(debugLabel: 'KkSlider'));
 
   /// A pointer is setting the value: from the press or the start of a drag to
   /// the release.
@@ -192,11 +225,32 @@ class _KkSliderState extends State<KkSlider> {
     SingleActivator(LogicalKeyboardKey.end): _StepIntent(double.infinity),
   };
 
+  /// The keys where the focus is moved with a directional pad. There the
+  /// arrows are all there is to move it with, so up and down are not taken:
+  /// they are what lets the focus leave the slider.
+  static const Map<ShortcutActivator, Intent> _directionalShortcuts = <ShortcutActivator, Intent>{
+    SingleActivator(LogicalKeyboardKey.arrowRight): _StepIntent(1),
+    SingleActivator(LogicalKeyboardKey.arrowLeft): _StepIntent(-1),
+    SingleActivator(LogicalKeyboardKey.pageUp): _StepIntent(10),
+    SingleActivator(LogicalKeyboardKey.pageDown): _StepIntent(-10),
+    SingleActivator(LogicalKeyboardKey.home): _StepIntent(double.negativeInfinity),
+    SingleActivator(LogicalKeyboardKey.end): _StepIntent(double.infinity),
+  };
+
   late final Map<Type, Action<Intent>> _actions = <Type, Action<Intent>>{
     _StepIntent: CallbackAction<_StepIntent>(onInvoke: (_StepIntent intent) => _stepBy(intent.steps)),
   };
 
   bool get _live => widget.enabled && widget.onChanged != null;
+
+  bool get _showsFocus => _node.hasPrimaryFocus && _KkSliderFocusVisibility.visible;
+
+  /// Called when the focus moves and when the user changes between the
+  /// keyboard and a pointer.
+  void _syncRing() {
+    final bool ring = _showsFocus;
+    if (ring != _ring) setState(() => _ring = ring);
+  }
 
   double get _value => KkSlider.snap(widget.value, min: widget.min, max: widget.max, divisions: widget.divisions);
 
@@ -243,22 +297,26 @@ class _KkSliderState extends State<KkSlider> {
     SchedulerBinding.instance.ensureVisualUpdate();
   }
 
+  /// The value [steps] steps away from [from], where a key or a screen
+  /// reader takes the slider.
+  double _stepped(double from, double steps) => KkSlider.snap(
+    steps == double.infinity
+        ? widget.max
+        : steps == double.negativeInfinity
+        ? widget.min
+        : from + steps * _step,
+    min: widget.min,
+    max: widget.max,
+    divisions: widget.divisions,
+  );
+
   /// A keyboard or screen-reader step: a whole gesture in one call.
   void _stepBy(double steps) {
     if (!_live) return;
     // Step from the value last sent, so two key presses inside one frame
     // move two steps.
     final double from = _sent ?? _value;
-    final double to = KkSlider.snap(
-      steps == double.infinity
-          ? widget.max
-          : steps == double.negativeInfinity
-          ? widget.min
-          : from + steps * _step,
-      min: widget.min,
-      max: widget.max,
-      divisions: widget.divisions,
-    );
+    final double to = _stepped(from, steps);
     if (_active) {
       // A pointer is down: the step is one more change of its gesture.
       _emit(to);
@@ -295,6 +353,9 @@ class _KkSliderState extends State<KkSlider> {
     if (!_active) {
       _aimed = null;
       setState(() => _active = true);
+      // The press takes the keyboard, as it does on a range input in a
+      // browser, so the arrow keys go on from it.
+      _node.requestFocus();
       widget.onChangeStart?.call(_sent ?? _value);
     }
     _moveTo(local);
@@ -314,17 +375,40 @@ class _KkSliderState extends State<KkSlider> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _node.addListener(_syncRing);
+    _KkSliderFocusVisibility.addListener(_syncRing);
+    _ring = _showsFocus;
+  }
+
+  @override
   void didUpdateWidget(KkSlider oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // The owner has answered (or changed the value itself): start comparing
-    // against what it gave us again.
-    _sent = null;
-    // Disabled under the pointer: the gesture is over, and a disabled slider
-    // does not call back.
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _ownNode)?.removeListener(_syncRing);
+      _node.addListener(_syncRing);
+      _ring = _showsFocus;
+    }
+    // Disabled under the pointer: the gesture is over here, whatever the
+    // pointer goes on to do. The start is still answered, with the last value
+    // the pointer set. The owner is building at this moment and cannot be
+    // called, so it is told when the frame is done.
+    if (!_live && _active) {
+      final double last = _aimed ?? _sent ?? _value;
+      SchedulerBinding.instance.addPostFrameCallback((Duration timeStamp) {
+        // Taken out of the tree in the same frame, the slider ends quietly,
+        // as in [_end].
+        if (mounted) widget.onChangeEnd?.call(last);
+      });
+    }
     if (!_live) {
       _active = false;
       _aimed = null;
     }
+    // The owner has answered (or changed the value itself): start comparing
+    // against what it gave us again.
+    _sent = null;
   }
 
   @override
@@ -340,6 +424,14 @@ class _KkSliderState extends State<KkSlider> {
   }
 
   @override
+  void dispose() {
+    _KkSliderFocusVisibility.removeListener(_syncRing);
+    _node.removeListener(_syncRing);
+    _ownNode?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final KeikaiThemeData theme = KeikaiTheme.of(context);
     final KkColors c = theme.colors;
@@ -347,38 +439,44 @@ class _KkSliderState extends State<KkSlider> {
     final bool live = _live;
     final KkStates s = KkStateOverride.resolve(
       context,
-      KkStates(hovered: _hovered && live, focused: _focused && live, pressed: _active && live, enabled: live),
+      KkStates(hovered: _hovered && live, focused: _ring && live, pressed: _active && live, enabled: live),
     );
     final String valueText = _format(_value);
-    final String? unit = widget.unit;
-    final String? cjk = widget.cjk;
-    final String? en = widget.en;
-    final bool hasHead = cjk != null || en != null || widget.showValue;
+    final String? unit = _given(widget.unit);
+    final String? cjk = _given(widget.cjk);
+    final String? en = _given(widget.en);
+    final bool hasLabel = cjk != null || en != null;
+    final bool hasHead = hasLabel || widget.showValue;
+    // What a screen reader says for a value: its text in the head and the unit.
+    String spoken(double v) => unit == null ? _format(v) : '${_format(v)} $unit';
     final List<KkSliderMark>? marks = widget.marks;
 
-    final Widget track = FocusableActionDetector(
+    // The semantics node is outside the focus node, so that "focusable" and
+    // "focused" land on the slider itself, beside its role, name and value.
+    final Widget track = Semantics(
+      container: true,
+      slider: true,
       enabled: live,
-      focusNode: widget.focusNode,
-      autofocus: widget.autofocus,
-      mouseCursor: live ? SystemMouseCursors.click : SystemMouseCursors.forbidden,
-      shortcuts: _shortcuts,
-      actions: _actions,
-      onShowHoverHighlight: (bool value) {
-        if (_hovered != value) setState(() => _hovered = value);
-      },
-      onShowFocusHighlight: (bool value) {
-        if (_focused != value) setState(() => _focused = value);
-      },
-      child: Semantics(
-        container: true,
-        slider: true,
+      label: _given(widget.semanticLabel) ?? en ?? cjk,
+      value: spoken(_value),
+      // What the value will be after a step, which some readers announce at
+      // the step itself: said as the value is, and worked out as the step is.
+      increasedValue: spoken(_stepped(_value, 1)),
+      decreasedValue: spoken(_stepped(_value, -1)),
+      onIncrease: live ? () => _stepBy(1) : null,
+      onDecrease: live ? () => _stepBy(-1) : null,
+      child: FocusableActionDetector(
         enabled: live,
-        label: widget.semanticLabel ?? en ?? cjk,
-        value: unit == null ? valueText : '$valueText $unit',
-        increasedValue: _format(KkSlider.snap(_value + _step, min: widget.min, max: widget.max)),
-        decreasedValue: _format(KkSlider.snap(_value - _step, min: widget.min, max: widget.max)),
-        onIncrease: live ? () => _stepBy(1) : null,
-        onDecrease: live ? () => _stepBy(-1) : null,
+        focusNode: _node,
+        autofocus: widget.autofocus,
+        mouseCursor: live ? SystemMouseCursors.click : SystemMouseCursors.forbidden,
+        shortcuts: MediaQuery.maybeNavigationModeOf(context) == NavigationMode.directional
+            ? _directionalShortcuts
+            : _shortcuts,
+        actions: _actions,
+        onShowHoverHighlight: (bool value) {
+          if (_hovered != value) setState(() => _hovered = value);
+        },
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           excludeFromSemantics: true,
@@ -423,15 +521,50 @@ class _KkSliderState extends State<KkSlider> {
           if (hasHead)
             // The slider's own semantics carry the label and the value.
             ExcludeSemantics(
+              // The label and the value are two children pushed apart, as
+              // the CSS head pushes the value away with an auto margin. A
+              // spacer between them would be a child of its own, with a gap
+              // on both sides.
               child: KkRow(
-                gap: m.space2,
+                main: hasLabel ? KkMainAlign.between : KkMainAlign.end,
                 cross: KkCrossAlign.baseline,
                 clip: Clip.hardEdge,
                 children: <Widget>[
-                  if (cjk != null) KkText.cjk(cjk, size: 14, height: 1.55, color: c.ink, squeeze: 0.8),
-                  if (en != null)
-                    KkText.en(en, size: 11, weight: FontWeight.w600, height: 1.55, spacing: 0.14, color: c.inkDim),
-                  const KkSpacer(),
+                  // The label is the part that gives way, as in the CSS: the
+                  // value keeps its width, the Latin words wrap under
+                  // themselves and share their first line with the title and
+                  // the value, and what still has no room is cut. The 8px
+                  // before the value are the last of the label's parts, so
+                  // they give way with it and the value is whole as long as
+                  // the slider is as wide as the value.
+                  if (hasLabel)
+                    KkFlexible(
+                      child: KkRow(
+                        shrinkWrap: true,
+                        cross: KkCrossAlign.baseline,
+                        clip: Clip.hardEdge,
+                        children: <Widget>[
+                          if (cjk != null) KkText.cjk(cjk, size: 14, height: 1.55, color: c.ink, squeeze: 0.8),
+                          if (cjk != null && en != null) KkGap(m.space2),
+                          if (en != null)
+                            KkFlexible(
+                              child: _WholeWords(
+                                child: KkText.en(
+                                  en,
+                                  size: 11,
+                                  weight: FontWeight.w600,
+                                  height: 1.55,
+                                  spacing: 0.14,
+                                  color: c.inkDim,
+                                  softWrap: true,
+                                  maxLines: null,
+                                ),
+                              ),
+                            ),
+                          if (widget.showValue) KkGap(m.space2),
+                        ],
+                      ),
+                    ),
                   if (widget.showValue)
                     KkRow(
                       shrinkWrap: true,
@@ -439,7 +572,7 @@ class _KkSliderState extends State<KkSlider> {
                       gap: 3,
                       children: <Widget>[
                         KkText.num(valueText, size: 18, weight: FontWeight.w500, color: c.ink),
-                        if (unit != null && unit.isNotEmpty)
+                        if (unit != null)
                           KkText.en(
                             unit,
                             size: 11,
@@ -473,6 +606,172 @@ class _KkSliderState extends State<KkSlider> {
         ],
       ),
     );
+  }
+}
+
+/// Lays wrapping text out no narrower than its longest word.
+///
+/// A flex item in CSS is never narrower than its longest word, so the label
+/// of the web slider wraps between words and never inside one. A paragraph
+/// here that is given less room than its longest word needs breaks after any
+/// letter, down to a letter a line. In that case this gives the text the
+/// width of its longest word and cuts it at the edge of the room there is.
+class _WholeWords extends SingleChildRenderObjectWidget {
+  const _WholeWords({super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderWholeWords();
+}
+
+class _RenderWholeWords extends RenderProxyBox {
+  /// [width], or the width of the child's longest word where that is more.
+  double _room(double width) {
+    final RenderBox? c = child;
+    if (c == null || !width.isFinite) return width;
+    return math.max(width, c.getMinIntrinsicWidth(double.infinity));
+  }
+
+  BoxConstraints _childConstraints(BoxConstraints given) => given.copyWith(maxWidth: _room(given.maxWidth));
+
+  @override
+  double computeMinIntrinsicHeight(double width) => child?.getMinIntrinsicHeight(_room(width)) ?? 0;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => child?.getMaxIntrinsicHeight(_room(width)) ?? 0;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final RenderBox? c = child;
+    return c == null ? constraints.smallest : constraints.constrain(c.getDryLayout(_childConstraints(constraints)));
+  }
+
+  @override
+  double? computeDryBaseline(BoxConstraints constraints, TextBaseline baseline) =>
+      child?.getDryBaseline(_childConstraints(constraints), baseline);
+
+  @override
+  void performLayout() {
+    final RenderBox? c = child;
+    if (c == null) {
+      size = constraints.smallest;
+      return;
+    }
+    c.layout(_childConstraints(constraints), parentUsesSize: true);
+    size = constraints.constrain(c.size);
+  }
+
+  bool get _cut {
+    final RenderBox? c = child;
+    return c != null && (c.size.width > size.width + 0.01 || c.size.height > size.height + 0.01);
+  }
+
+  final LayerHandle<ClipRectLayer> _clipLayer = LayerHandle<ClipRectLayer>();
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_cut) {
+      _clipLayer.layer = null;
+      super.paint(context, offset);
+      return;
+    }
+    _clipLayer.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      Offset.zero & size,
+      super.paint,
+      oldLayer: _clipLayer.layer,
+    );
+  }
+
+  @override
+  Rect? describeApproximatePaintClip(RenderObject child) => _cut ? Offset.zero & size : null;
+
+  @override
+  void dispose() {
+    _clipLayer.layer = null;
+    super.dispose();
+  }
+}
+
+/// Tells whether a slider that has the focus shows its ring, the way
+/// `:focus-visible` does in a browser: after a key press, not after a press of
+/// a pointer.
+///
+/// This is the rule of [KkPressable], which keeps its record of the last
+/// input to itself. The framework's highlight mode is off after a touch and on
+/// after a key press, but it takes the mouse for the same kind of input as
+/// keys, so a slider that takes the focus on a click would show its ring. A
+/// pointer that goes down therefore hides the focus until the next key press.
+abstract final class _KkSliderFocusVisibility {
+  /// The focus manager that [_pointer] was recorded under.
+  static WeakReference<FocusManager>? _manager;
+  static bool _routed = false;
+
+  /// Whether a pointer went down after the last key press.
+  static bool _pointer = false;
+
+  static final HashedObserverList<VoidCallback> _listeners = HashedObserverList<VoidCallback>();
+
+  static void _bind() {
+    final FocusManager manager = FocusManager.instance;
+    if (identical(_manager?.target, manager)) return;
+    // An app keeps one focus manager. Tests get a new one each, and what the
+    // pointer did in one test is not the next one's business.
+    _manager = WeakReference<FocusManager>(manager);
+    _pointer = false;
+    manager.addHighlightModeListener(_onMode);
+  }
+
+  /// Whether the focused slider shows its ring.
+  static bool get visible {
+    _bind();
+    return FocusManager.instance.highlightMode == FocusHighlightMode.traditional && !_pointer;
+  }
+
+  /// Calls [listener] when [visible] may have changed.
+  static void addListener(VoidCallback listener) {
+    _bind();
+    // The keyboard drops its handlers when its state is cleared (the test
+    // binding does that between tests), so the handler is put back each time
+    // rather than installed once.
+    HardwareKeyboard.instance
+      ..removeHandler(_onKey)
+      ..addHandler(_onKey);
+    if (!_routed) {
+      _routed = true;
+      GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+    }
+    _listeners.add(listener);
+  }
+
+  static void removeListener(VoidCallback listener) => _listeners.remove(listener);
+
+  static bool _onKey(KeyEvent event) {
+    // Only a key that goes down is a press: one that repeats or is let go was
+    // pressed before, and a synthesized event only mends the keyboard state.
+    if (event is KeyDownEvent && !event.synthesized) _setPointer(false);
+    return false;
+  }
+
+  static void _onPointer(PointerEvent event) {
+    // Moving the mouse or turning its wheel is not a press.
+    if (event is PointerDownEvent) _setPointer(true);
+  }
+
+  static void _onMode(FocusHighlightMode mode) => _notify();
+
+  static void _setPointer(bool value) {
+    _bind();
+    if (value == _pointer) return;
+    _pointer = value;
+    _notify();
+  }
+
+  static void _notify() {
+    // From a copy, and leaving out a listener that was removed meanwhile.
+    for (final VoidCallback listener in _listeners.toList(growable: false)) {
+      if (_listeners.contains(listener)) listener();
+    }
   }
 }
 

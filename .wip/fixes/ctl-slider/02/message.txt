@@ -1,0 +1,3 @@
+Put the focus semantics of KkSlider on the slider node itself
+
+The slider's semantics node was built inside the focus node and is a container, so the focus annotation could not merge into it: the tree held a nameless node that was focusable and focused, with the real slider below it, which never was. A screen reader that followed the keyboard focus was told that something without a name, role or value had it. The semantics node is now outside the focus node, as in KkPressable and KkSplit, so one node carries the role, the name, the value, the steps and the focus.

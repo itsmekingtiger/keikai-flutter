@@ -1,0 +1,3 @@
+Fill or cut off KkAnnunciator's rows where a parent fixes its height
+
+In a parent that fixes a height lower than the rows need (a grid cell), the windows were painted past the bottom of the wall, over what lies below, and could not be pressed there. In a taller one the rows stayed at the top and the rest of the wall was bare. The rows now grow by the same amount to fill a taller wall, as the auto rows of the CSS grid do, and are cut off at the border of a lower one. Where no width is given, every row is as wide as the widest needs, so the columns line up there too.

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -19,7 +20,9 @@ import '../widgets/pressable.dart';
 import '../widgets/text.dart';
 
 /// The state of one alarm window, following the usual annunciator sequence:
-/// normal → alarm (flashing) → ack (steady) → rtn (ring-back) → normal.
+/// normal → alarm (flashing) → ack (steady) → rtn (ring-back) → normal. An
+/// alarm whose condition is gone by the time it is acknowledged goes from
+/// alarm straight to rtn.
 enum KkAlarmState {
   /// Nothing to report: a dark window with faint text.
   normal,
@@ -37,11 +40,26 @@ enum KkAlarmState {
   /// Lamp test: lit white.
   test;
 
-  /// The state after the operator acknowledges: an alarm becomes ack.
-  KkAlarmState get acknowledged => this == KkAlarmState.alarm ? KkAlarmState.ack : this;
+  /// The state after the operator acknowledges an alarm whose condition
+  /// still stands: an alarm becomes ack. See [acknowledge] for an alarm whose
+  /// condition is gone already.
+  KkAlarmState get acknowledged => acknowledge();
+
+  /// The state after the operator acknowledges.
+  ///
+  /// An alarm whose condition still stands becomes ack. One whose condition
+  /// cleared while it was flashing ([standing] false) has nothing left to
+  /// wait for: it rings back at once and can be reset.
+  KkAlarmState acknowledge({bool standing = true}) {
+    if (this != KkAlarmState.alarm) return this;
+    return standing ? KkAlarmState.ack : KkAlarmState.rtn;
+  }
 
   /// The state after the condition clears: an acknowledged alarm rings back.
-  /// An alarm nobody acknowledged keeps flashing.
+  ///
+  /// An alarm nobody acknowledged keeps flashing. The clear does not come a
+  /// second time, so that alarm has to be acknowledged with
+  /// `acknowledge(standing: false)`: as ack it would stay lit for good.
   KkAlarmState get cleared => this == KkAlarmState.ack ? KkAlarmState.rtn : this;
 
   /// The state after the operator resets: a ring-back goes dark.
@@ -85,10 +103,16 @@ class KkAlarmTile {
 /// A wall of alarm windows. Every judgement stays visible side by side; none
 /// is folded into a summary.
 ///
+/// The wall is as tall as its rows of windows need. A parent that makes it
+/// taller (a grid cell) makes every row taller by the same amount, so the wall
+/// is filled; one that makes it lower cuts the rows off at the wall's border.
+///
 /// Pressing a flashing window calls [onAcknowledge]; pressing a ring-back
 /// window calls [onReset]. The annunciator does not change the tiles itself:
-/// answer the callbacks with new tiles (see [KkAlarmState.acknowledged] and
-/// [KkAlarmState.reset]). Arrow keys move between windows.
+/// answer the callbacks with new tiles (see [KkAlarmState.acknowledge] and
+/// [KkAlarmState.reset]). Arrow keys move between windows, row after row, and
+/// leave the wall where there is no window in their direction; Home and End
+/// go to the first and the last window.
 class KkAnnunciator extends StatefulWidget {
   const KkAnnunciator({
     super.key,
@@ -179,7 +203,9 @@ class _KkAnnunciatorState extends State<KkAnnunciator> {
     } else {
       return KeyEventResult.ignored;
     }
-    if (to < 0 || to >= _nodes.length) return KeyEventResult.handled;
+    // No window that way: the key is left to the app, whose directional
+    // traversal takes the focus on to whatever lies beyond the wall.
+    if (to < 0 || to >= _nodes.length) return KeyEventResult.ignored;
     if (to != from) _nodes[to].requestFocus();
     return KeyEventResult.handled;
   }
@@ -212,14 +238,12 @@ class _KkAnnunciatorState extends State<KkAnnunciator> {
       skipTraversal: true,
       onKeyEvent: _onKey,
       child: KkBox(
-        padding: EdgeInsets.all(widget.gap),
         decoration: KkDecoration(
           fill: c.bg000,
           edges: widget.border ? KkEdges.line(c.line, width: m.stroke1) : KkEdges.none,
         ),
-        child: KkColumn(
+        child: _KkWallRows(
           gap: widget.gap,
-          shrinkWrap: true,
           children: <Widget>[
             for (int r = 0; r < rows; r++)
               KkRow(
@@ -245,6 +269,198 @@ class _KkAnnunciatorState extends State<KkAnnunciator> {
     );
     return widget.boot ? KkBoot(child: grid) : grid;
   }
+}
+
+class _WallRowsParentData extends ContainerBoxParentData<RenderBox> {}
+
+/// The rows of the wall inside its border: one under the other, [gap] apart
+/// and [gap] in from the border, each as wide as the wall.
+///
+/// A row is as tall as its windows need. Where the parent makes the wall
+/// taller than its rows (a grid cell, a stretched row), every row grows by the
+/// same amount, as the auto rows of a CSS grid do. Where it makes the wall
+/// lower, the rows keep their height and are cut off at the border, as
+/// `overflow: hidden` cuts them in a cell.
+class _KkWallRows extends MultiChildRenderObjectWidget {
+  const _KkWallRows({required this.gap, super.children});
+
+  final double gap;
+
+  @override
+  _RenderKkWallRows createRenderObject(BuildContext context) => _RenderKkWallRows(gap: gap);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderKkWallRows renderObject) => renderObject.gap = gap;
+}
+
+class _RenderKkWallRows extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _WallRowsParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _WallRowsParentData> {
+  _RenderKkWallRows({required double gap}) : _gap = gap;
+
+  double _gap;
+  double get gap => _gap;
+  set gap(double value) {
+    if (value == _gap) return;
+    _gap = value;
+    markNeedsLayout();
+  }
+
+  /// Whether the rows run past the bottom of the wall.
+  bool _overflows = false;
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _WallRowsParentData) child.parentData = _WallRowsParentData();
+  }
+
+  /// The gaps above and under the rows and between them.
+  double get _gaps => _gap * 2 + (childCount > 1 ? _gap * (childCount - 1) : 0);
+
+  double _widest(double Function(RenderBox row) of) {
+    double width = 0;
+    for (RenderBox? row = firstChild; row != null; row = childAfter(row)) {
+      width = math.max(width, of(row));
+    }
+    return width + _gap * 2;
+  }
+
+  double _sum(double Function(RenderBox row) of) {
+    double height = _gaps;
+    for (RenderBox? row = firstChild; row != null; row = childAfter(row)) {
+      height += of(row);
+    }
+    return height;
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      _widest((RenderBox row) => row.getMinIntrinsicWidth(double.infinity));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      _widest((RenderBox row) => row.getMaxIntrinsicWidth(double.infinity));
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      _sum((RenderBox row) => row.getMinIntrinsicHeight(math.max(0, width - _gap * 2)));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      _sum((RenderBox row) => row.getMaxIntrinsicHeight(math.max(0, width - _gap * 2)));
+
+  /// The size of the wall inside its border, the height its rows need there,
+  /// the size of each row and what each is given.
+  ({Size size, double needed, List<Size> rows, List<BoxConstraints> given}) _compute(
+    BoxConstraints constraints,
+    ChildLayouter layoutChild,
+  ) {
+    final int count = childCount;
+    // All the width there is. Where it is not limited (in a row, a sideways
+    // scroller) the wall is as wide as its widest row needs to show its
+    // windows whole.
+    final double width = count == 0
+        ? math.max(constraints.minWidth, _gap * 2)
+        : constraints.hasBoundedWidth
+        ? constraints.maxWidth
+        : math.max(constraints.minWidth, getMaxIntrinsicWidth(double.infinity));
+    final BoxConstraints natural = BoxConstraints.tightFor(width: math.max(0, width - _gap * 2));
+    final List<BoxConstraints> given = List<BoxConstraints>.filled(count, natural);
+    final List<Size> rows = List<Size>.filled(count, Size.zero);
+    double needed = _gaps;
+    int i = 0;
+    for (RenderBox? row = firstChild; row != null; row = childAfter(row), i++) {
+      rows[i] = layoutChild(row, natural);
+      needed += rows[i].height;
+    }
+    // The parent wants the wall taller than that: the rows share what is
+    // left over. Each takes its share to the whole pixel, so that edges that
+    // were on a pixel stay on one, and the last row ends where it would.
+    final double spare = constraints.minHeight - needed;
+    if (spare > 0 && count > 0) {
+      double handed = 0;
+      i = 0;
+      for (RenderBox? row = firstChild; row != null; row = childAfter(row), i++) {
+        final double upTo = i == count - 1 ? spare : math.min((spare * (i + 1) / count).roundToDouble(), spare);
+        given[i] = natural.tighten(height: rows[i].height + upTo - handed);
+        rows[i] = layoutChild(row, given[i]);
+        handed = upTo;
+      }
+      needed += spare;
+    }
+    return (size: constraints.constrain(Size(width, needed)), needed: needed, rows: rows, given: given);
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => _compute(constraints, ChildLayoutHelper.dryLayoutChild).size;
+
+  /// The baseline of the first row that has one.
+  @override
+  double? computeDryBaseline(BoxConstraints constraints, TextBaseline baseline) {
+    final ({Size size, double needed, List<Size> rows, List<BoxConstraints> given}) r = _compute(
+      constraints,
+      ChildLayoutHelper.dryLayoutChild,
+    );
+    double y = _gap;
+    int i = 0;
+    for (RenderBox? row = firstChild; row != null; row = childAfter(row), i++) {
+      final double? d = row.getDryBaseline(r.given[i], baseline);
+      if (d != null) return d + y;
+      y += r.rows[i].height + _gap;
+    }
+    return null;
+  }
+
+  @override
+  void performLayout() {
+    final ({Size size, double needed, List<Size> rows, List<BoxConstraints> given}) r = _compute(
+      constraints,
+      ChildLayoutHelper.layoutChild,
+    );
+    size = r.size;
+    _overflows = r.needed > size.height + 0.01;
+    double y = _gap;
+    for (RenderBox? row = firstChild; row != null; row = childAfter(row)) {
+      (row.parentData! as _WallRowsParentData).offset = Offset(_gap, y);
+      y += row.size.height + _gap;
+    }
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) =>
+      defaultComputeDistanceToFirstActualBaseline(baseline);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  final LayerHandle<ClipRectLayer> _clipLayer = LayerHandle<ClipRectLayer>();
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_overflows) {
+      _clipLayer.layer = null;
+      defaultPaint(context, offset);
+      return;
+    }
+    _clipLayer.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      Offset.zero & size,
+      defaultPaint,
+      oldLayer: _clipLayer.layer,
+    );
+  }
+
+  @override
+  void dispose() {
+    _clipLayer.layer = null;
+    super.dispose();
+  }
+
+  @override
+  Rect? describeApproximatePaintClip(RenderObject child) => _overflows ? Offset.zero & size : null;
 }
 
 class _AlarmWindow extends StatefulWidget {
@@ -298,19 +514,21 @@ class _AlarmWindowState extends State<_AlarmWindow> {
       KkAlarmState.test => 'test',
     };
 
-    return FocusableActionDetector(
-      focusNode: widget.focusNode,
-      mouseCursor: press != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      shortcuts: _shortcuts,
-      actions: _actions,
-      onShowFocusHighlight: (bool value) {
-        if (_focused != value) setState(() => _focused = value);
-      },
-      child: Semantics(
-        container: true,
-        button: press != null,
-        label: <String>[?code, tile.cjk, ?en, word].join(' '),
-        onTap: press,
+    // The semantics node is outside the focus node, so that "focusable" and
+    // "focused" merge into the same node as the name, the role and the tap.
+    return Semantics(
+      container: true,
+      button: press != null,
+      label: <String>[?code, tile.cjk, ?en, word].join(' '),
+      onTap: press,
+      child: FocusableActionDetector(
+        focusNode: widget.focusNode,
+        mouseCursor: press != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        shortcuts: _shortcuts,
+        actions: _actions,
+        onShowFocusHighlight: (bool value) {
+          if (_focused != value) setState(() => _focused = value);
+        },
         child: ExcludeSemantics(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,

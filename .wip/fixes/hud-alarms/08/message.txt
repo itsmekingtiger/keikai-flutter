@@ -1,0 +1,3 @@
+Let KkAlarmState acknowledge an alarm whose condition is gone
+
+An alarm that clears before anybody acknowledges it keeps flashing, and acknowledged always made it ack. The clear does not come a second time and ack cannot be pressed, so with the helpers a transient alarm stayed lit as a standing one for good. acknowledge(standing: false) now takes such an alarm straight to ring-back, from where it is reset. The getter stays as the case of a condition that stands.

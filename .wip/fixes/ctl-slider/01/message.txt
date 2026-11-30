@@ -1,0 +1,3 @@
+Take the keyboard focus when KkSlider's track is pressed
+
+A press or a drag on the track never asked for the focus, so the arrow keys that followed went to whatever had it before, and an app had to hand the slider a node and request the focus itself. The slider now keeps a focus node of its own when it is given none and requests the focus when a press or a drag begins. Its ring no longer follows the framework's highlight mode alone, which would light it on a mouse press: as in KkPressable, a pointer that goes down hides the ring until the next key press.

@@ -1,0 +1,3 @@
+Leave the up and down arrows to a directional pad in KkSlider
+
+The slider bound all four arrow keys to its steps whatever the navigation mode. Where the focus is moved with a directional pad the arrows are all there is to move it with, so a focus that had come to a slider could not leave it again. In that mode the slider now takes the left and right arrows only, and up and down move the focus on.

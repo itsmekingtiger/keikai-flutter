@@ -1,0 +1,3 @@
+Let KkSlider's label give way so the value in its head stays whole
+
+The head was one clipped row of texts that keep their width, with a spacer before the value. A label that was too long pushed the value past the right edge, where it was cut or gone, and the row's gap stood on both sides of the spacer: 16px between label and value where the CSS has 8. The head is now two children pushed apart, and the value keeps its width. The Latin label wraps under itself between words, as the label of the web slider does, and what still has no room is cut before the value.

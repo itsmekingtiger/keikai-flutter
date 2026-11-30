@@ -1,0 +1,3 @@
+Report the end of a KkSlider gesture that is cut off by disabling
+
+A slider that was disabled while a pointer was on it dropped the gesture without calling onChangeEnd, although its owner was still there to hear it. An owner that holds the value under the thumb until the release was left with a value it never committed. The slider now reports the end after the frame in which it was disabled, with the last value the pointer set. A slider that is removed still ends quietly.

@@ -1,0 +1,3 @@
+Say KkConsensus's title and result once to a screen reader
+
+The poll's semantics node had a label with its titles and a value with its result, but the head and the result band under it were not kept out, so their texts were added to the label: the title was read twice and the result twice more. The label is now left to the texts of the head, which adds the meta text and nothing else, and the result band is excluded because the value says it. The channels stay nodes of their own.

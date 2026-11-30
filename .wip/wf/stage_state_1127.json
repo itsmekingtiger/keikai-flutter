@@ -32,7 +32,7 @@
   "attack:text-frame": "done",
   "attack:flex": "done",
   "fix:box-layers": "done",
-  "repair:flex": "stopped",
+  "repair:flex": "done",
   "attack:box-layers": "done",
   "repair:box-layers": "stopped"
  },

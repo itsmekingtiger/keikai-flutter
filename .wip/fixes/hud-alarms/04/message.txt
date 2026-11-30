@@ -1,0 +1,3 @@
+Give a KkAnnunciator window one semantics node for name and focus
+
+The focus node of a window sat above its semantics container, so every window became two nodes: a nameless one that is focusable and focused, and a child with the name, the button role and the tap. A screen reader that follows the keyboard focus walked the wall in silence. The container is now outside the focus node, as in KkPressable, and the focus merges into the named node.

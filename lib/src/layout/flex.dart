@@ -488,8 +488,9 @@ class RenderKkFlex extends RenderBox
 
   // ── layout ──────────────────────────────────────────────────────────────
 
-  /// How many flexes are laying a child out for a second time at this moment.
-  /// See [performLayout].
+  /// How many flexes are in the middle of laying a child out for a second
+  /// time. A flex that is laid out meanwhile is inside such a child (see
+  /// [performLayout]).
   static int _layingOutAgain = 0;
 
   /// Lays the children out with [layoutChild] and returns their sizes and the
@@ -743,28 +744,30 @@ class RenderKkFlex extends RenderBox
   @override
   void performLayout() {
     // A flex with stretched children lays some of them out twice: first to
-    // find the line, then at the size of the line. Such a child was measured
-    // before it was told its size, and so was everything in it. A box in
+    // find the line, then at the size of the line. Such a child is measured
+    // before it is told its size, and so is everything inside it. A box in
     // there that ends on an exact size is a relayout boundary: what changes
-    // inside it later is laid out without telling anyone outside. The line
-    // was found from what that box wanted, though, so the flex has to be laid
-    // out again as well.
+    // in it later is laid out without telling anyone outside. The line was
+    // found from what that box wanted, though, so the flex has to be laid out
+    // again as well.
     //
-    // The framework hands a change on across a relayout boundary from a box
-    // whose baseline was asked for. So the flex asks every child that had
-    // other constraints while it was measured for its baseline, and has no
-    // use for the answer. Measured are the children this flex lays out again,
-    // and all the children of a flex that is laid out while a flex further up
-    // is laying a child out again.
-    final bool measured = _layingOutAgain > 0;
-    Set<RenderBox>? changed;
+    // The framework hands a change on across relayout boundaries from a box
+    // whose baseline was asked for. So the flex asks for the baseline of every
+    // child that was measured and is then given other constraints, and has no
+    // use for the answer. It measures the children it lays out again. While a
+    // flex further up is laying a child out again, this flex is inside what
+    // is measured, and all its children with it. A child that keeps its
+    // constraints is left alone, and so is every child of a flex that
+    // measures nothing: their relayout boundaries hold.
+    final bool insideMeasured = _layingOutAgain > 0;
+    Set<RenderBox>? remeasured;
     void note(RenderBox child, BoxConstraints given) {
-      if (!child.hasSize || child.constraints != given) (changed ??= <RenderBox>{}).add(child);
+      if (!child.hasSize || child.constraints != given) (remeasured ??= <RenderBox>{}).add(child);
     }
 
     final _FlexSizes sizes = _computeSizes(
       constraints,
-      measured
+      insideMeasured
           ? (RenderBox child, BoxConstraints given) {
               note(child, given);
               return ChildLayoutHelper.layoutChild(child, given);
@@ -782,9 +785,9 @@ class RenderKkFlex extends RenderBox
       },
     );
     size = sizes.size;
-    final Set<RenderBox>? asked = changed;
-    if (asked != null) {
-      for (final RenderBox child in asked) {
+    final Set<RenderBox>? followed = remeasured;
+    if (followed != null) {
+      for (final RenderBox child in followed) {
         child.getDistanceToBaseline(_textBaseline, onlyReal: true);
       }
     }

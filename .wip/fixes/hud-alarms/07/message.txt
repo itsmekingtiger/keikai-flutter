@@ -1,0 +1,3 @@
+Say KkEmergency's alarm once to a screen reader
+
+The alarm's live region carries a label with its code, titles and detail, but nothing under it was kept out of semantics, so the two marquees and the four lines of the plate were added to the same node and the alarm was read four times. The marquees and the drawn lines are now excluded. The actions stay nodes of their own under the alarm.

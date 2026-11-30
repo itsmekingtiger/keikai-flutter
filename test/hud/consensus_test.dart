@@ -54,21 +54,39 @@ void main() {
       expect(KkConsensus.resultOf(<KkVote>[fault, fault, fault]), nogo);
     });
 
-    test('the quorum is kept between one and the number of voters', () {
+    test('the quorum is a simple majority unless it is given, and never less than one', () {
       expect(KkConsensus.quorumFor(3), 2);
       expect(KkConsensus.quorumFor(4), 3);
       expect(KkConsensus.quorumFor(5), 3);
       expect(KkConsensus.quorumFor(1), 1);
       expect(KkConsensus.quorumFor(0), 1);
-      expect(KkConsensus.quorumFor(3, quorum: 9), 3);
+      expect(KkConsensus.quorumFor(3, quorum: 3), 3);
       expect(KkConsensus.quorumFor(3, quorum: 0), 1);
       expect(KkConsensus.quorumFor(3, quorum: -2), 1);
       expect(KkConsensus.resultOf(<KkVote>[go, nogo, nogo], quorum: 0), go);
-      expect(KkConsensus.resultOf(<KkVote>[go, go, go], quorum: 99), go);
+    });
+
+    test('a quorum that the voters cannot reach is kept: the poll never passes', () {
+      expect(KkConsensus.quorumFor(3, quorum: 9), 9);
+      expect(KkConsensus.quorumFor(2, quorum: 3), 3);
+      expect(KkConsensus.quorumFor(0, quorum: 2), 2);
+      expect(KkConsensus.resultOf(<KkVote>[go], quorum: 2), nogo);
+      expect(KkConsensus.resultOf(<KkVote>[go, go], quorum: 3), nogo);
+      expect(KkConsensus.resultOf(<KkVote>[go, go, go], quorum: 5), nogo);
+      // Open votes could not make it either, so there is nothing to wait for.
+      expect(KkConsensus.resultOf(<KkVote>[go, wait], quorum: 3), nogo);
+      expect(KkConsensus.resultOf(<KkVote>[wait, wait], quorum: 3), nogo);
+      // A channel that does not answer is no go, whether it is listed as faulted or left out.
+      expect(KkConsensus.resultOf(<KkVote>[go, go, fault], quorum: 3), nogo);
+      expect(
+        KkConsensus.resultOf(<KkVote>[go, go], quorum: 3),
+        KkConsensus.resultOf(<KkVote>[go, go, fault], quorum: 3),
+      );
     });
 
     test('nobody voting is a wait', () {
       expect(KkConsensus.resultOf(<KkVote>[]), wait);
+      expect(KkConsensus.resultOf(<KkVote>[], quorum: 2), wait);
     });
   });
 
@@ -101,6 +119,68 @@ void main() {
     expect(find.text('3-OF-3'), findsOneWidget);
     expect(_band(tester, 'GO 01 / 03'), c.bg300);
     expect(tester.widget<Text>(find.text('審議中')).style!.color, c.ink);
+  });
+
+  testWidgets('a poll that asks for more go votes than it has voters is rejected under the rule it was given', (
+    WidgetTester tester,
+  ) async {
+    const KkColors c = KkColors.standby;
+    await pumpKk(tester, KkBox(width: 520, child: KkConsensus(voters: _voters(<KkVote>[go, go]), quorum: 3)));
+    expect(find.text('否決'), findsOneWidget);
+    expect(find.text('NO-GO'), findsOneWidget);
+    expect(find.text('3-OF-2'), findsOneWidget);
+    expect(find.text('GO 02 / 02'), findsOneWidget);
+    expect(_band(tester, 'GO 02 / 02'), c.alert);
+    // The same poll with the third channel listed as faulted reads the same but for the count.
+    await pumpKk(tester, KkBox(width: 520, child: KkConsensus(voters: _voters(<KkVote>[go, go, fault]), quorum: 3)));
+    expect(find.text('否決'), findsOneWidget);
+    expect(find.text('3-OF-3'), findsOneWidget);
+    expect(_band(tester, 'GO 02 / 03'), c.alert);
+    // With nobody to ask yet the poll waits, under the rule it was given.
+    await pumpKk(tester, const KkBox(width: 520, child: KkConsensus(voters: <KkVoter>[], quorum: 2)));
+    expect(find.text('審議中'), findsOneWidget);
+    expect(find.text('2-OF-0'), findsOneWidget);
+    expect(_band(tester, 'GO 00 / 00'), c.bg300);
+  });
+
+  testWidgets('says its title and its result once; every channel is a node of its own', (WidgetTester tester) async {
+    final SemanticsHandle handle = tester.ensureSemantics();
+    await pumpKk(
+      tester,
+      KkBox(
+        width: 520,
+        child: KkConsensus(
+          cjk: '発進可否',
+          en: 'launch poll',
+          meta: '14:02:40Z',
+          voters: <KkVoter>[
+            const KkVoter(id: 'CH.01', name: 'guidance', vote: go, note: 'ALIGN 000.02°'),
+            ..._voters(<KkVote>[go, go, wait]).skip(1),
+          ],
+        ),
+      ),
+    );
+    // The head says what the poll is about, the value how it stands. The words of the result band are drawn for
+    // the eye only: they do not come after the title a second time.
+    expect(
+      tester.getSemantics(find.byType(KkConsensus)),
+      isSemantics(label: '発進可否\nLAUNCH POLL\n14:02:40Z', value: 'GO, 2-OF-3, GO 02 / 03'),
+    );
+    expect(find.bySemanticsLabel(RegExp('発進可否')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('2-OF-3|可決')), findsNothing);
+    // The channels are read one by one under the poll, each with its verdict and its note.
+    final Finder first = find.bySemanticsLabel('CH.01 guidance');
+    expect(tester.getSemantics(first), isSemantics(label: 'CH.01 guidance', value: 'GO, ALIGN 000.02°'));
+    expect(tester.getSemantics(first).parent, tester.getSemantics(find.byType(KkConsensus)));
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('CH.03 channel 3')),
+      isSemantics(label: 'CH.03 channel 3', value: 'WAIT'),
+    );
+
+    // Without a head the poll has its result to say and nothing else.
+    await pumpKk(tester, KkBox(width: 520, child: KkConsensus(voters: _voters(<KkVote>[nogo, nogo, go]))));
+    expect(tester.getSemantics(find.byType(KkConsensus)), isSemantics(label: '', value: 'NO-GO, 2-OF-3, GO 01 / 03'));
+    handle.dispose();
   });
 
   testWidgets('voter columns share the width; the vote colours their top edge', (WidgetTester tester) async {
