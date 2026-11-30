@@ -30,8 +30,10 @@
   "fix:text-frame": "done",
   "repair:screen-split": "done",
   "attack:text-frame": "done",
-  "attack:flex": "stopped",
-  "fix:box-layers": "stopped"
+  "attack:flex": "done",
+  "fix:box-layers": "done",
+  "repair:flex": "stopped",
+  "attack:box-layers": "stopped"
  },
  "wf_8b33d8cd-073": {
   "repair:hud-panel": "done",
@@ -39,7 +41,10 @@
   "repair:ctl-plates": "done",
   "fix:hud-matrix-log": "done",
   "fix:ctl-choice": "done",
-  "attack:ctl-choice": "stopped",
-  "attack:hud-matrix-log": "stopped"
+  "attack:ctl-choice": "done",
+  "attack:hud-matrix-log": "done",
+  "repair:ctl-choice": "stopped",
+  "repair:hud-matrix-log": "done",
+  "fix:hud-alarms": "stopped"
  }
 }

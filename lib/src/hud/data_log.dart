@@ -117,9 +117,14 @@ class KkDataLog extends StatefulWidget {
 
   /// Keep the newest line in view. The log starts at the end of the list
   /// that the newest line is at, and a view that is at that end stays on it
-  /// when lines arrive or the view changes size. Scrolling away from that end
-  /// lets go of it, by hand or with the [controller]; the log follows again
-  /// once the view is back at that end.
+  /// when lines arrive, when the view changes size and when [newestFirst]
+  /// changes. Scrolling away from that end lets go of it, by hand or with the
+  /// [controller]; the log follows again once the view is back at that end.
+  ///
+  /// The log puts its view there while it is laid out, so the frame that
+  /// brings a line shows it. That is not a scroll: the listeners of the
+  /// [controller] are not called and no scrollbar comes out for it. A
+  /// `ScrollMetricsNotification` tells of it, as of any change of the list.
   ///
   /// With false the log starts at the top of the list and only moves when it
   /// is scrolled.
@@ -158,8 +163,8 @@ class _KkDataLogState extends State<KkDataLog> {
 
   /// Whether the view is held at the newest line. It is from the start, lets go when the reader scrolls away
   /// from that end of the list, and holds on again when the view is back there, scrolled or because the list
-  /// got shorter.
-  bool _held = true;
+  /// got shorter. The layout of the list reads it and keeps it: see [_RenderLogHold].
+  final _LogHold _hold = _LogHold();
 
   ScrollController get _controller => widget.controller ?? (_own ??= ScrollController());
 
@@ -183,37 +188,19 @@ class _KkDataLogState extends State<KkDataLog> {
     return keys;
   }
 
-  /// Whether a view with [metrics] shows the end of the list that the newest line is at.
-  bool _atNewestEnd(ScrollMetrics metrics) => widget.newestFirst
-      ? metrics.pixels <= metrics.minScrollExtent + 1
-      : metrics.pixels >= metrics.maxScrollExtent - 1;
-
   /// Takes note of where the reader leaves the view: on the newest line or away from it.
+  ///
+  /// A scroll is heard of at once, before the frame is laid out: a reader who scrolls away in the frame that
+  /// brings a line is not taken back to it.
   bool _onScroll(ScrollNotification notification) {
     if (notification.depth == 0 && notification is ScrollUpdateNotification) {
-      _held = _atNewestEnd(notification.metrics);
-    }
-    return false;
-  }
-
-  /// Called after a layout that changed what the view shows or how far it can scroll: lines came or went, or
-  /// the view changed size. A view that is held at the newest line is brought back to it.
-  ///
-  /// This is also what sends a log to its newest line when it is first laid out. A scroll position knows how
-  /// far it can go only once it has been laid out, and tells so this way.
-  bool _onMetrics(ScrollMetricsNotification notification) {
-    if (notification.depth != 0) return false;
-    final ScrollMetrics metrics = notification.metrics;
-    if (_atNewestEnd(metrics)) {
-      // Also a view that was scrolled away, when lines went and the end of the list came to it.
-      _held = true;
-    } else if (!widget.autoScroll) {
-      _held = false;
-    } else if (_held) {
-      // The notification comes when the frame is over, so the view moves in the frame after the one that
-      // brought the line.
-      final ScrollPosition? position = notification.context.findAncestorStateOfType<ScrollableState>()?.position;
-      position?.jumpTo(widget.newestFirst ? metrics.minScrollExtent : metrics.maxScrollExtent);
+      final ScrollMetrics metrics = notification.metrics;
+      final bool newestFirst = widget.newestFirst;
+      _hold.held = _LogHold.atNewest(
+        metrics.pixels,
+        newestFirst ? metrics.minScrollExtent : metrics.maxScrollExtent,
+        newestFirst: newestFirst,
+      );
     }
     return false;
   }
@@ -318,37 +305,46 @@ class _KkDataLogState extends State<KkDataLog> {
       ),
     );
 
-    Widget rows = ListView.builder(
+    Widget rows = CustomScrollView(
       controller: _controller,
       primary: false,
       shrinkWrap: true,
-      padding: EdgeInsets.zero,
-      itemExtent: widget.rowHeight,
-      itemCount: entries.length,
-      // A row goes with its line when lines come and go around it. Left to itself the list matches rows by
-      // their place, and a line that moved would get a new row: its wipe would start again, and the press and
-      // the focus it had would be gone.
-      findChildIndexCallback: (Key key) => key is ValueKey<Object> ? indexOf[key.value] : null,
-      itemBuilder: (BuildContext context, int index) {
-        final KkLogEntry entry = entries[index];
-        final Object key = keys[index];
-        return _LogRow(
-          key: ValueKey<Object>(key),
-          entry: entry,
-          height: widget.rowHeight,
-          timeWidth: widget.timeWidth,
-          sourceWidth: widget.sourceWidth,
-          levelWidth: widget.levelWidth,
-          last: index == entries.length - 1,
-          arrived: _fresh[key],
-          onTap: widget.onEntryTap,
-        );
-      },
+      semanticChildCount: entries.length,
+      slivers: <Widget>[
+        _LogHoldSliver(
+          hold: _hold,
+          follow: widget.autoScroll,
+          newestFirst: widget.newestFirst,
+          extent: entries.length * widget.rowHeight,
+        ),
+        SliverFixedExtentList(
+          itemExtent: widget.rowHeight,
+          delegate: SliverChildBuilderDelegate(
+            (BuildContext context, int index) {
+              final KkLogEntry entry = entries[index];
+              final Object key = keys[index];
+              return _LogRow(
+                key: ValueKey<Object>(key),
+                entry: entry,
+                height: widget.rowHeight,
+                timeWidth: widget.timeWidth,
+                sourceWidth: widget.sourceWidth,
+                levelWidth: widget.levelWidth,
+                last: index == entries.length - 1,
+                arrived: _fresh[key],
+                onTap: widget.onEntryTap,
+              );
+            },
+            childCount: entries.length,
+            // A row goes with its line when lines come and go around it. Left to itself the list matches rows
+            // by their place, and a line that moved would get a new row: its wipe would start again, and the
+            // press and the focus it had would be gone.
+            findChildIndexCallback: (Key key) => key is ValueKey<Object> ? indexOf[key.value] : null,
+          ),
+        ),
+      ],
     );
-    rows = NotificationListener<ScrollNotification>(
-      onNotification: _onScroll,
-      child: NotificationListener<ScrollMetricsNotification>(onNotification: _onMetrics, child: rows),
-    );
+    rows = NotificationListener<ScrollNotification>(onNotification: _onScroll, child: rows);
     final double? max = widget.maxHeight;
     if (max != null) rows = KkBox(maxHeight: max, child: rows);
 
@@ -387,6 +383,139 @@ class _Repeat {
 
   @override
   int get hashCode => Object.hash(id, older);
+}
+
+/// Whether the view of a [KkDataLog] is held at its newest line.
+///
+/// The log lets go and takes hold as the reader scrolls. The layout of the list does so as lines come and go,
+/// and it is the layout that moves a view which is held: see [_RenderLogHold].
+class _LogHold {
+  /// A log shows its newest line from the start.
+  bool held = true;
+
+  /// How far from the newest end of the list a view still counts as being at it.
+  static const double _slack = 1;
+
+  /// Whether a view at [pixels] shows the end of the list that the newest line is at, which is at [newest]: the
+  /// end of the list, or its start when the list has the newest line first. A view that is past that end shows
+  /// it as well.
+  static bool atNewest(double pixels, double newest, {required bool newestFirst}) =>
+      newestFirst ? pixels <= newest + _slack : pixels >= newest - _slack;
+}
+
+/// Puts the view of a [KkDataLog] on its newest line while the log holds it there.
+///
+/// It goes before the rows and takes no room: see [_RenderLogHold].
+class _LogHoldSliver extends LeafRenderObjectWidget {
+  const _LogHoldSliver({required this.hold, required this.follow, required this.newestFirst, required this.extent});
+
+  final _LogHold hold;
+
+  /// Whether a view that is held goes with the newest line when that moves: [KkDataLog.autoScroll].
+  final bool follow;
+  final bool newestFirst;
+
+  /// The height of all the rows together, lines that the list has not measured yet included.
+  final double extent;
+
+  @override
+  _RenderLogHold createRenderObject(BuildContext context) =>
+      _RenderLogHold(hold: hold, follow: follow, newestFirst: newestFirst, extent: extent);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderLogHold renderObject) {
+    renderObject
+      ..hold = hold
+      ..follow = follow
+      ..newestFirst = newestFirst
+      ..extent = extent;
+  }
+}
+
+/// The sliver behind [_LogHoldSliver]: no room, nothing to paint, and a say in where the view is.
+///
+/// A scroll controller can move a view only once the list has been laid out, which shows for one frame what
+/// was there before: the oldest lines of a log that is first shown, and the old end of the list in the frame
+/// that brings a line. A sliver can ask its viewport to lay out again somewhere else, within the same layout.
+/// This one does when the log holds its view at the newest line and the layout finds the view somewhere else:
+/// lines came or went, the view changed size, the order of the list was turned, or this is the first layout.
+/// It is also what takes a reader on to the newest line who comes back to the end of the list as the scroll
+/// position knows it. That end can lie before the newest line, because a list does not measure itself again
+/// for lines that arrive out of sight.
+///
+/// It is the first sliver of the view. That one is told where the view is in its constraints, so it is laid
+/// out again whenever the view moves, also after a move it asked for itself.
+class _RenderLogHold extends RenderSliver {
+  _RenderLogHold({required _LogHold hold, required bool follow, required bool newestFirst, required double extent})
+    : _hold = hold,
+      _follow = follow,
+      _newestFirst = newestFirst,
+      _extent = extent;
+
+  _LogHold _hold;
+  _LogHold get hold => _hold;
+  set hold(_LogHold value) {
+    if (identical(value, _hold)) return;
+    _hold = value;
+    markNeedsLayout();
+  }
+
+  bool _follow;
+  bool get follow => _follow;
+  set follow(bool value) {
+    if (value == _follow) return;
+    _follow = value;
+    markNeedsLayout();
+  }
+
+  bool _newestFirst;
+  bool get newestFirst => _newestFirst;
+  set newestFirst(bool value) {
+    if (value == _newestFirst) return;
+    _newestFirst = value;
+    markNeedsLayout();
+  }
+
+  double _extent;
+  double get extent => _extent;
+  set extent(double value) {
+    if (value == _extent) return;
+    _extent = value;
+    markNeedsLayout();
+  }
+
+  /// Where the newest end of the list was at the last layout, as a scroll offset (null before the first
+  /// layout), and whether the view has been sent there.
+  double? _newest;
+  bool _sent = false;
+
+  @override
+  void performLayout() {
+    final SliverConstraints constraints = this.constraints;
+    // How far the view is scrolled, or how far it is pulled past the start of the list.
+    final double pixels = constraints.scrollOffset + constraints.overlap;
+    // The room of a view that is as tall as its rows has no limit, and such a view does not scroll.
+    final double room = constraints.viewportMainAxisExtent;
+    final double newest = _newestFirst || _extent <= room ? 0 : _extent - room;
+    if (newest != _newest) {
+      _newest = newest;
+      _sent = false;
+    }
+    geometry = SliverGeometry.zero;
+    if (_LogHold.atNewest(pixels, newest, newestFirst: _newestFirst)) {
+      // Also a view that was scrolled away, when lines went and the end of the list came to it.
+      _hold.held = true;
+    } else if (!_follow) {
+      // A view that a new line leaves behind is held no longer, and stays behind when following is switched on.
+      _hold.held = false;
+    } else if (_hold.held && !_sent) {
+      // The view is sent once to each place the newest end moves to. If it is not there at the next layout,
+      // the scroll physics of the view have put it elsewhere while the viewport took its new dimensions, and
+      // to send it again would have the viewport lay out without end.
+      _sent = true;
+      geometry = SliverGeometry(scrollOffsetCorrection: newest - pixels);
+    }
+  }
 }
 
 /// Gives its child [width] when the parent sets no limit on the width, and

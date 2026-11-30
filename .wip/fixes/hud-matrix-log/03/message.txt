@@ -1,3 +1,0 @@
-Start KkDataLog at its newest line and hold the view there
-
-With the default order a log first shown with more lines than fit stayed at its oldest line, never counted as being at the newest end and so never followed: new lines arrived below the fold. The log now goes to its newest line when it is first laid out and holds its view there, through new lines and changes of its size, until the reader scrolls away from that end, and takes it up again when the view is back there. It reads its own scroll position for this, so two logs can share a controller.

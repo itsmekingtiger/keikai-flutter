@@ -1,0 +1,3 @@
+Guard the unpinned parts of KkSegmented's row, the chip and the switch
+
+Four ways of breaking the segmented control went unnoticed by the tests: no tolerance for a width that is a last digit short, segments that do not follow a frame made taller, an expand control that asks for the sum of its segments, and a pinned focus shown instead of the keyboard's. Each has a test now, as have expand without a width to share, a chip too narrow for its remove button and a switch whose semantic label replaces the label beside it. The radio test that claimed to cover a hovered disabled option now moves a real pointer over one.

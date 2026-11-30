@@ -524,6 +524,116 @@ void main() {
       expect(rectOf(tester, 'text'), const Rect.fromLTWH(20, 0, 86, 30));
     });
 
+    testChecked('a loose flexible child is stretched within its new share, not at the width it had', (
+      WidgetTester tester,
+    ) async {
+      // The fitted box is 16 wide until it is as tall as the 40px line, and
+      // then 40 wide: its share of 250 has room for that. Without the square
+      // before it, it is laid out the same way.
+      Widget fitted() => const KkFlexible(
+        child: FittedBox(key: ValueKey<String>('fitted'), child: SizedBox(width: 16, height: 16)),
+      );
+      Widget build({required bool thumb}) => SingleChildScrollView(
+        child: SizedBox(
+          width: 300,
+          child: KkRow(
+            key: const ValueKey<String>('row'),
+            cross: KkCrossAlign.stretch,
+            clip: Clip.hardEdge,
+            children: <Widget>[
+              if (thumb) KkAspect(key: const ValueKey<String>('thumb'), ratio: 1, child: box('seed', 16, 16)),
+              fitted(),
+              box('tall', 10, 40),
+            ],
+          ),
+        ),
+      );
+      await pumpRaw(tester, build(thumb: false));
+      expect(rectOf(tester, 'fitted'), const Rect.fromLTWH(0, 0, 40, 40));
+      await pumpRaw(tester, build(thumb: true));
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'thumb'), const Rect.fromLTWH(0, 0, 40, 40));
+      expect(rectOf(tester, 'fitted'), const Rect.fromLTWH(40, 0, 40, 40));
+      expect(rectOf(tester, 'tall'), const Rect.fromLTWH(80, 0, 10, 40));
+      final RenderKkFlex row = tester.renderObject<RenderKkFlex>(byId('row'));
+      expect(row.describeApproximatePaintClip(row.firstChild!), isNull, reason: 'nothing overflows');
+    });
+
+    testChecked('a loose flexible child that was stretched after the new shares still grows with its content', (
+      WidgetTester tester,
+    ) async {
+      // The label is laid out a last time to stretch it to the 40px line. Held
+      // to the 10px it was wide then, it would be a relayout boundary, and the
+      // row would never hear that its text became longer.
+      Widget build(String label) => SingleChildScrollView(
+        child: SizedBox(
+          width: 300,
+          child: KkRow(
+            cross: KkCrossAlign.stretch,
+            children: <Widget>[
+              KkAspect(key: const ValueKey<String>('thumb'), ratio: 1, child: box('seed', 16, 16)),
+              KkFlexible(
+                child: Text(label, key: const ValueKey<String>('label'), style: testStyle(10)),
+              ),
+              box('tall', 10, 40),
+            ],
+          ),
+        ),
+      );
+      await pumpRaw(tester, build('B'));
+      expect(rectOf(tester, 'label'), const Rect.fromLTWH(40, 0, 10, 40));
+      expect(rectOf(tester, 'tall').left, 50);
+      await pumpRaw(tester, build('BBBB'));
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'label'), const Rect.fromLTWH(40, 0, 40, 40));
+      expect(rectOf(tester, 'tall').left, 80);
+    });
+
+    testChecked('a child with its own width that followed a taller line still grows with its content', (
+      WidgetTester tester,
+    ) async {
+      // 136 wide. The body gets 90 at first (two lines), the square becomes 20
+      // wide, the body is left 86 and needs three lines: the label is laid out
+      // a last time to follow the 30px line. When its text becomes longer the
+      // row is laid out as if it were built that way.
+      Widget build(String label, {Key? key}) => SingleChildScrollView(
+        key: key,
+        child: SizedBox(
+          width: 136,
+          child: KkRow(
+            cross: KkCrossAlign.stretch,
+            children: <Widget>[
+              KkAspect(key: const ValueKey<String>('thumb'), ratio: 1, child: box('seed', 16, 16)),
+              Text(label, key: const ValueKey<String>('label'), style: testStyle(10)),
+              KkExpanded(
+                child: Text('AAAA AAAA AAAA', key: const ValueKey<String>('body'), style: testStyle(10)),
+              ),
+            ],
+          ),
+        ),
+      );
+      Map<String, Rect> rects() => <String, Rect>{
+        for (final String id in <String>['thumb', 'label', 'body']) id: rectOf(tester, id),
+      };
+
+      await pumpRaw(tester, build('BBB'));
+      expect(rects(), <String, Rect>{
+        'thumb': const Rect.fromLTWH(0, 0, 20, 30),
+        'label': const Rect.fromLTWH(20, 0, 30, 30),
+        'body': const Rect.fromLTWH(50, 0, 86, 30),
+      });
+      await pumpRaw(tester, build('BBBBB'));
+      expect(tester.takeException(), isNull);
+      final Map<String, Rect> updated = rects();
+      await pumpRaw(tester, build('BBBBB', key: UniqueKey()));
+      expect(updated, rects(), reason: 'updated and built anew');
+      expect(updated, <String, Rect>{
+        'thumb': const Rect.fromLTWH(0, 0, 30, 30),
+        'label': const Rect.fromLTWH(30, 0, 50, 30),
+        'body': const Rect.fromLTWH(80, 0, 56, 30),
+      });
+    });
+
     testChecked('a column in a free width shares again after a child grew taller', (WidgetTester tester) async {
       // Stretched to the 80px width, the aspect box becomes 40 tall instead of 10.
       await pumpRaw(
@@ -563,6 +673,178 @@ void main() {
       expect(rectOf(tester, 'a').width, 150);
       await pumpRaw(tester, build(2));
       expect(rectOf(tester, 'a').width, 200);
+    });
+  });
+
+  // A child that is stretched to the line and fills its share is held to an
+  // exact size, which makes it a relayout boundary: left alone, a change
+  // inside it would be laid out without the flex. The line was found from the
+  // size the child wants, so the flex has to be laid out again as well.
+  group('a child stretched to an exact size', () {
+    const String fiveLines = 'AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA';
+
+    testChecked('makes the row taller when it outgrows the line', (WidgetTester tester) async {
+      // 90 wide, the text is one line of 10px and is stretched to the 40px
+      // box. Ten words are two to a line: 50px.
+      Widget build(String text) => SingleChildScrollView(
+        child: SizedBox(
+          width: 100,
+          child: KkRow(
+            key: const ValueKey<String>('row'),
+            cross: KkCrossAlign.stretch,
+            children: <Widget>[
+              KkExpanded(
+                child: Text(text, key: const ValueKey<String>('text'), style: testStyle(10)),
+              ),
+              box('tall', 10, 40),
+            ],
+          ),
+        ),
+      );
+      await pumpRaw(tester, build('A'));
+      expect(rectOf(tester, 'row'), const Rect.fromLTWH(0, 0, 100, 40));
+      expect(rectOf(tester, 'text'), const Rect.fromLTWH(0, 0, 90, 40));
+      await pumpRaw(tester, build(fiveLines));
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'row'), const Rect.fromLTWH(0, 0, 100, 50));
+      expect(rectOf(tester, 'text'), const Rect.fromLTWH(0, 0, 90, 50));
+      expect(rectOf(tester, 'tall'), const Rect.fromLTWH(90, 0, 10, 50));
+      await pumpRaw(tester, build('A'));
+      expect(rectOf(tester, 'row'), const Rect.fromLTWH(0, 0, 100, 40));
+      expect(rectOf(tester, 'text'), const Rect.fromLTWH(0, 0, 90, 40));
+    });
+
+    testChecked('makes the row taller when it has no share and outgrows the line', (WidgetTester tester) async {
+      // The first box takes the whole width, so the flexible one is 0 wide
+      // and, stretched to the 30px line, held to 0 by 30.
+      Widget build(double height) => SingleChildScrollView(
+        child: SizedBox(
+          width: 100,
+          child: KkRow(
+            key: const ValueKey<String>('row'),
+            cross: KkCrossAlign.stretch,
+            children: <Widget>[
+              box('wide', 100, 30),
+              KkFlexible(child: box('probe', null, height)),
+            ],
+          ),
+        ),
+      );
+      await pumpRaw(tester, build(20));
+      expect(rectOf(tester, 'row'), const Rect.fromLTWH(0, 0, 100, 30));
+      expect(rectOf(tester, 'probe'), const Rect.fromLTWH(100, 0, 0, 30));
+      await pumpRaw(tester, build(50));
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'row'), const Rect.fromLTWH(0, 0, 100, 50));
+      expect(rectOf(tester, 'wide'), const Rect.fromLTWH(0, 0, 100, 50));
+      expect(rectOf(tester, 'probe'), const Rect.fromLTWH(100, 0, 0, 50));
+    });
+
+    testChecked('passes on what grows inside a column that was stretched with it', (WidgetTester tester) async {
+      // The column is measured with no height limit (heading and body at
+      // their own height) and then stretched to the line, where it hands the
+      // body the height that is left: an exact size again, one level down.
+      Widget build(String body, double tall) => SingleChildScrollView(
+        child: SizedBox(
+          width: 100,
+          child: KkRow(
+            key: const ValueKey<String>('row'),
+            cross: KkCrossAlign.stretch,
+            children: <Widget>[
+              KkExpanded(
+                child: KkColumn(
+                  key: const ValueKey<String>('column'),
+                  children: <Widget>[
+                    Text('A', key: const ValueKey<String>('heading'), style: testStyle(10)),
+                    KkExpanded(
+                      child: Text(body, key: const ValueKey<String>('body'), style: testStyle(10)),
+                    ),
+                  ],
+                ),
+              ),
+              box('tall', 10, tall),
+            ],
+          ),
+        ),
+      );
+      await pumpRaw(tester, build('A', 40));
+      expect(rectOf(tester, 'row'), const Rect.fromLTWH(0, 0, 100, 40));
+      expect(rectOf(tester, 'column'), const Rect.fromLTWH(0, 0, 90, 40));
+      expect(rectOf(tester, 'body'), const Rect.fromLTWH(0, 10, 90, 30));
+
+      // The body needs 50: the column is 60 tall and gives the row its height.
+      await pumpRaw(tester, build(fiveLines, 40));
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'row'), const Rect.fromLTWH(0, 0, 100, 60));
+      expect(rectOf(tester, 'body'), const Rect.fromLTWH(0, 10, 90, 50));
+      expect(rectOf(tester, 'tall'), const Rect.fromLTWH(90, 0, 10, 60));
+
+      // The box gives the height now. The column was not laid out for its own
+      // size this time, only stretched: the body is held to 90 by 70.
+      await pumpRaw(tester, build(fiveLines, 80));
+      expect(rectOf(tester, 'row'), const Rect.fromLTWH(0, 0, 100, 80));
+      expect(rectOf(tester, 'body'), const Rect.fromLTWH(0, 10, 90, 70));
+
+      // Nine lines are 90: past the box again.
+      await pumpRaw(tester, build('$fiveLines AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA', 80));
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'row'), const Rect.fromLTWH(0, 0, 100, 100));
+      expect(rectOf(tester, 'body'), const Rect.fromLTWH(0, 10, 90, 90));
+    });
+
+    testChecked('passes on what grows behind padding and another row, as in an alert bar', (WidgetTester tester) async {
+      // A bar of at least 40px between two end blocks. Its words sit in a
+      // padded row of their own, in a column that gains a detail line.
+      Widget build({String? detail}) => SingleChildScrollView(
+        child: SizedBox(
+          width: 300,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
+            child: KkRow(
+              key: const ValueKey<String>('bar'),
+              cross: KkCrossAlign.stretch,
+              children: <Widget>[
+                box('left', 20),
+                KkExpanded(
+                  child: ExcludeSemantics(
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: KkRow(
+                        gap: 4,
+                        children: <Widget>[
+                          box('mark', 20, 20),
+                          KkExpanded(
+                            child: KkColumn(
+                              key: const ValueKey<String>('words'),
+                              gap: 2,
+                              shrinkWrap: true,
+                              children: <Widget>[
+                                Text('TITLE', style: testStyle(10)),
+                                if (detail != null) Text(detail, style: testStyle(10)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                box('right', 20),
+              ],
+            ),
+          ),
+        ),
+      );
+      await pumpRaw(tester, build());
+      expect(rectOf(tester, 'bar'), const Rect.fromLTWH(0, 0, 300, 40));
+      expect(rectOf(tester, 'words'), const Rect.fromLTWH(48, 15, 228, 10));
+      // Title, gap and three lines of detail are 42, with the padding 50.
+      await pumpRaw(tester, build(detail: 'ONE\nTWO\nTHREE'));
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'bar'), const Rect.fromLTWH(0, 0, 300, 50));
+      expect(rectOf(tester, 'words'), const Rect.fromLTWH(48, 4, 228, 42));
+      expect(rectOf(tester, 'left'), const Rect.fromLTWH(0, 0, 20, 50));
+      expect(rectOf(tester, 'right'), const Rect.fromLTWH(280, 0, 20, 50));
     });
   });
 

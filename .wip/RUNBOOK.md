@@ -68,19 +68,19 @@ Each group goes fix, attack (a second agent tries to break the fixes), repair. S
 
 Landed on main (all three stages done): motion-core (14), scroll (6), flex (5 fixes, attack still owed),
 pressable (8), hud-readouts (10), theme-app (4), painting (15), and on 11-30 effects (6), grid (6),
-hud-panel (13), ctl-plates (9), tokens-colors (4), screen-split (14), text-frame (5, attack found nothing);
+hud-panel (13), ctl-plates (9), tokens-colors (4), screen-split (14), text-frame (5, attack found nothing), hud-matrix-log (12);
 goldens regenerated after each batch.
 
-Not landed, in WORK and in `$O/fixes` (state at 11-30 15:05 UTC, see section 11 for the running workflows):
+Not landed, in WORK and in `$O/fixes` (state at 11-30 16:25 UTC, see section 11 for the running workflows):
 
 | group | files | snapshots | done | next |
 | --- | --- | --- | --- | --- |
-| hud-matrix-log | lib/src/hud/hex_matrix, sequence, data_log | 01-09 | fix | attack running in fix-7b, repair |
-| ctl-choice | lib/src/controls/segmented, chip, radio, switch | 01-09 | fix | attack running in fix-7b, repair |
-| box-layers | lib/src/layout/box.dart, ... | none yet | - | fix running in fix-7a lane 1, attack, repair |
+| ctl-choice | lib/src/controls/segmented, chip, radio, switch | 01-09 fix, 10-15+ repair | fix, attack (6 problems) | repair running in fix-7b |
+| box-layers | lib/src/layout/box.dart, ... | 01-02 | fix | attack running in fix-7a lane 1, repair |
+| flex | lib/src/layout/flex.dart | 01+ (repair of the five fixes on main) | fix (on main), attack (2 problems) | repair running in fix-7a lane 2 |
+| hud-alarms | lib/src/hud/... | none yet | - | fix running in fix-7b lane 1, attack, repair |
 
-Not started: hud-alarms (fix-7b lane 1), ctl-slider, ctl-feedback (fix-7b lane 2).
-Running: the attack of the five flex fixes that are on main (fix-7a lane 2), then their repair.
+Not started: ctl-slider, ctl-feedback (fix-7b lane 2).
 Pending by hand: text-frame finding 132 (`$N/tf/pending-132`, see 11.2 and follow-up 11).
 
 Not reviewed at all: inputs, shell, charts, diagram, table. The find scripts are ready: `N/wf/keikai-find-3.js`
@@ -275,3 +275,38 @@ made by `test/example/capture_test.dart` with `--update-goldens` and `tool/assem
   the plot.dart companion, and let KkRadar, KkTrace, KkWaterfall ask for 400; goldens diagram_sheet x2,
   app_diagram and charts_sheet x2 change.
 - fix-7a now: lane 1 fix:box-layers (then attack, repair), lane 2 attack:flex (then repair). About 2.5 hours.
+- wip/review-state refreshed after the landing (hud-matrix-log, ctl-choice, box-layers in progress).
+  CHANGELOG.md is edited in REPO only: copy it to WORK after each changelog commit.
+
+### 11.5 Check-in 15:47 UTC
+
+- Nothing to land. Attacks done: flex (2 problems: medium regression of the finding-108 fix, pass 5 holds every
+  re-stretched child to an exact size; high, older: a stretched KkExpanded child becomes a relayout boundary in
+  pass 3, KkAlertBar stays 64 tall; this is follow-up 13, so the flex repair has it), ctl-choice (6: two medium
+  in the new segment row of finding 241, blank labels and stale layout; chip cjk; log screen chips no longer
+  announce the count; README sample switch has no accessible name; test gaps), hud-matrix-log (3: two test
+  gaps, one-frame-late jump to the newest line).
+- Running: fix-7a lane 1 fix:box-layers (snapshots 01-02), lane 2 repair:flex; fix-7b repair:hud-matrix-log
+  (snapshot 10 so far), repair:ctl-choice (10-13 so far).
+- When landing ctl-choice: the example's log screen chips and the README sample switch need the label changes
+  the attack names (example/ and README.md are outside the group's files; check what the repair did).
+
+### 11.6 hud-matrix-log landed (16:21 UTC)
+
+- main = d92130a: hud-matrix-log 01-12 (.. 578063f), goldens (hud_sheet x2, app_procedure: state words of steps
+  without a time move 12px left), changelog. Analyze clean, 2,460 tests. Canvas at version 16 (Hud
+  `/_blob/810dd118597b4a6857dade22bb69f79f`, AppProcedure `/_blob/2804b87631422fdac0750a9b0d94d553`).
+  WORK goldens and CHANGELOG.md synced. Old goldens in `N/gold-before-1130d`.
+- From the repair, for the follow-up list:
+  15. KkDataLog: a lazily built list does not measure itself again for lines that arrive outside the built
+      range, so `controller.position.maxScrollExtent` stays at the old end until the view moves and
+      `animateTo(maxScrollExtent)` ends at the old end (jumpTo is right). Root fix: lay the list out whenever
+      its line count changes (a sliver with a version, as KkTableRowsSliver has).
+  16. Design decision, not taken: the scrollbar thumb no longer shows while a log follows new lines.
+- In WORK app_log fails by one pixel row at the top border of the log (60,36,20 -> 75,41,17): not from
+  hud-matrix-log (REPO's app_log is unchanged after the replay); box-layers or ctl-choice is the candidate,
+  check their goldensAffected when they land.
+- SDK notes from the agent: RenderShrinkWrappingViewport loops on scroll offset corrections (a correcting
+  sliver must end the loop itself); a SliverFixedExtentList keeps a stale scrollExtent when items are added
+  outside its built range.
+

@@ -1,0 +1,3 @@
+Give up the gap before KkChip's remove button before the button
+
+The 6px between the words of an input chip and its remove button were a fixed part of the row, so a chip with room for the button but not for the gap as well, between 38 and 44px wide, pushed the button into its padding and cut it. The gap now belongs to the part that gives way and goes after the words. The button is whole and in its place as long as the chip has room for it at all.

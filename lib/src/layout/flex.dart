@@ -488,7 +488,23 @@ class RenderKkFlex extends RenderBox
 
   // ── layout ──────────────────────────────────────────────────────────────
 
-  _FlexSizes _computeSizes(BoxConstraints constraints, ChildLayouter layoutChild, ChildBaselineGetter getBaseline) {
+  /// How many flexes are laying a child out for a second time at this moment.
+  /// See [performLayout].
+  static int _layingOutAgain = 0;
+
+  /// Lays the children out with [layoutChild] and returns their sizes and the
+  /// size of the flex.
+  ///
+  /// A child that was laid out and is laid out once more (stretched to the
+  /// line, or at a new share) goes through [layoutAgain], which is
+  /// [layoutChild] unless it is given.
+  _FlexSizes _computeSizes(
+    BoxConstraints constraints,
+    ChildLayouter layoutChild,
+    ChildBaselineGetter getBaseline, {
+    ChildLayouter? layoutAgain,
+  }) {
+    final ChildLayouter again = layoutAgain ?? layoutChild;
     final double maxMain = _horizontal ? constraints.maxWidth : constraints.maxHeight;
     final double maxCross = _horizontal ? constraints.maxHeight : constraints.maxWidth;
     final double minCross = _horizontal ? constraints.minHeight : constraints.minWidth;
@@ -558,7 +574,7 @@ class RenderKkFlex extends RenderBox
         final BoxConstraints c = inner(pd, minM, maxM, forceCross: line.cross);
         used[i] = c;
         final double before = _mainOf(sizes[i]);
-        sizes[i] = layoutChild(child, c);
+        sizes[i] = again(child, c);
         if (_mainOf(sizes[i]) != before && !(pd.flex > 0 && boundedMain)) ownChanged = true;
       }
 
@@ -582,20 +598,32 @@ class RenderKkFlex extends RenderBox
           // another cross size (text that wraps), and the line follows it.
           final BoxConstraints c = inner(pd, pd.tight ? share : 0, share);
           used[i] = c;
-          sizes[i] = layoutChild(child, c);
+          sizes[i] = again(child, c);
         }
-        // Pass 5: the stretch children follow the line once more, this time
-        // at the main size they have, so the passes end here.
+        // Pass 5: the stretch children follow the line once more. A flexible
+        // child stays within its share and a child that keeps its own main
+        // size takes no more than it has, so the passes end here. Neither is
+        // held to the main size it has: a flexible child may be larger at
+        // this line (a box whose width follows its height), and a child that
+        // is not held to an exact size on both axes is no relayout boundary,
+        // so it tells the flex itself when its content changes later.
         line = _measureLine(sizes, used, getBaseline, minCross, maxCross);
         i = 0;
         for (RenderBox? child = firstChild; child != null; child = childAfter(child), i++) {
           final KkFlexParentData pd = child.parentData! as KkFlexParentData;
           if (_crossFor(pd) != KkCrossAlign.stretch) continue;
           if ((_crossOf(sizes[i]) - line.cross).abs() < 0.01) continue;
-          final double m = _mainOf(sizes[i]);
-          final BoxConstraints c = _box(minMain: m, maxMain: m, minCross: line.cross, maxCross: line.cross);
+          final BoxConstraints prev = used[i];
+          final BoxConstraints c = pd.flex > 0
+              ? inner(
+                  pd,
+                  _horizontal ? prev.minWidth : prev.minHeight,
+                  _horizontal ? prev.maxWidth : prev.maxHeight,
+                  forceCross: line.cross,
+                )
+              : _box(minMain: 0, maxMain: _mainOf(sizes[i]), minCross: line.cross, maxCross: line.cross);
           used[i] = c;
-          sizes[i] = layoutChild(child, c);
+          sizes[i] = again(child, c);
         }
       }
 
@@ -714,8 +742,52 @@ class RenderKkFlex extends RenderBox
 
   @override
   void performLayout() {
-    final _FlexSizes sizes = _computeSizes(constraints, ChildLayoutHelper.layoutChild, ChildLayoutHelper.getBaseline);
+    // A flex with stretched children lays some of them out twice: first to
+    // find the line, then at the size of the line. Such a child was measured
+    // before it was told its size, and so was everything in it. A box in
+    // there that ends on an exact size is a relayout boundary: what changes
+    // inside it later is laid out without telling anyone outside. The line
+    // was found from what that box wanted, though, so the flex has to be laid
+    // out again as well.
+    //
+    // The framework hands a change on across a relayout boundary from a box
+    // whose baseline was asked for. So the flex asks every child that had
+    // other constraints while it was measured for its baseline, and has no
+    // use for the answer. Measured are the children this flex lays out again,
+    // and all the children of a flex that is laid out while a flex further up
+    // is laying a child out again.
+    final bool measured = _layingOutAgain > 0;
+    Set<RenderBox>? changed;
+    void note(RenderBox child, BoxConstraints given) {
+      if (!child.hasSize || child.constraints != given) (changed ??= <RenderBox>{}).add(child);
+    }
+
+    final _FlexSizes sizes = _computeSizes(
+      constraints,
+      measured
+          ? (RenderBox child, BoxConstraints given) {
+              note(child, given);
+              return ChildLayoutHelper.layoutChild(child, given);
+            }
+          : ChildLayoutHelper.layoutChild,
+      ChildLayoutHelper.getBaseline,
+      layoutAgain: (RenderBox child, BoxConstraints given) {
+        note(child, given);
+        _layingOutAgain += 1;
+        try {
+          return ChildLayoutHelper.layoutChild(child, given);
+        } finally {
+          _layingOutAgain -= 1;
+        }
+      },
+    );
     size = sizes.size;
+    final Set<RenderBox>? asked = changed;
+    if (asked != null) {
+      for (final RenderBox child in asked) {
+        child.getDistanceToBaseline(_textBaseline, onlyReal: true);
+      }
+    }
 
     final int count = childCount;
     final double gaps = count > 1 ? _gap * (count - 1) : 0;

@@ -1,3 +1,0 @@
-Take the cells of KkHexMatrix in list order for Tab and screen readers
-
-The cells had no order of their own, so the focus and the reading order went by geometry, which takes boxes that overlap vertically for one row. The rows of a honeycomb overlap by a quarter of a cell: Tab went zigzag between two rows, and a screen reader read cells out of order. The matrix is now one focus group and one semantics node, and every cell carries its place in the list as its focus order and its sort key.

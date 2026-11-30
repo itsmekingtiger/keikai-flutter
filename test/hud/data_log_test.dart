@@ -44,6 +44,40 @@ List<String> _messages(WidgetTester tester) {
   return <String>[for (final Element e in texts) (e.widget as Text).data!];
 }
 
+/// What paints the scrollbar of the log: its thumb is a rectangle, when it is out.
+RenderObject _scrollbar(WidgetTester tester) =>
+    tester.renderObject(find.descendant(of: find.bySubtype<RawScrollbar>(), matching: find.byType(CustomPaint)).first);
+
+/// Scroll physics that undo what a layout does to a view: the view is put back where it was before.
+class _StubbornPhysics extends ClampingScrollPhysics {
+  const _StubbornPhysics({super.parent});
+
+  /// How many times a layout has asked where the view should be.
+  static int asked = 0;
+
+  @override
+  _StubbornPhysics applyTo(ScrollPhysics? ancestor) => _StubbornPhysics(parent: buildParent(ancestor));
+
+  @override
+  double adjustPositionForNewDimensions({
+    required ScrollMetrics oldPosition,
+    required ScrollMetrics newPosition,
+    required bool isScrolling,
+    required double velocity,
+  }) {
+    // A viewport lays out again each time its view is moved, for as long as somebody moves it.
+    if (++asked > 50) throw StateError('the layout of the view does not come to an end');
+    return oldPosition.pixels;
+  }
+}
+
+class _StubbornBehavior extends KkScrollBehavior {
+  const _StubbornBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) => const _StubbornPhysics();
+}
+
 void main() {
   setUpAll(loadKkFonts);
 
@@ -245,6 +279,239 @@ void main() {
     }
     expect(position().pixels, 7 * 26 - 78);
     expect(inView('EVENT 47'), isTrue);
+  });
+
+  testWidgets('a log with more lines than fit is on its newest line in the first frame it is laid out in', (
+    WidgetTester tester,
+  ) async {
+    // Where the first frame is in sight: with motion off, and with motion on for a log that does not wipe in.
+    for (final (bool motion, bool newestFirst) in <(bool, bool)>[(false, false), (false, true), (true, false)]) {
+      final String which = 'motion: $motion, newestFirst: $newestFirst';
+      final List<KkLogEntry> lines = <KkLogEntry>[for (int i = 0; i < 30; i++) _entry(i)];
+      // With the newest line first, the view of this controller starts away from that line.
+      final ScrollController controller = ScrollController(initialScrollOffset: newestFirst ? 300 : 0);
+      addTearDown(controller.dispose);
+      final List<ScrollNotification> scrolls = <ScrollNotification>[];
+      // One frame, and no more.
+      await tester.pumpWidget(
+        kkHarness(
+          NotificationListener<ScrollNotification>(
+            onNotification: (ScrollNotification notification) {
+              scrolls.add(notification);
+              return false;
+            },
+            child: KkBox(
+              width: 600,
+              height: 130,
+              child: KkDataLog(
+                key: ValueKey<String>(which),
+                entries: newestFirst ? lines.reversed.toList() : lines,
+                controller: controller,
+                newestFirst: newestFirst,
+                boot: !motion,
+              ),
+            ),
+          ),
+          motion: motion,
+        ),
+      );
+      expect(controller.position.maxScrollExtent, 30 * 26 - 104, reason: which);
+      expect(controller.offset, newestFirst ? 0 : 30 * 26 - 104, reason: which);
+      expect(
+        _messages(tester),
+        newestFirst
+            ? <String>['EVENT 29', 'EVENT 28', 'EVENT 27', 'EVENT 26']
+            : <String>['EVENT 26', 'EVENT 27', 'EVENT 28', 'EVENT 29'],
+        reason: which,
+      );
+
+      // The view was laid out there. Nothing scrolled, so no scrollbar thumb comes out either.
+      await tester.pump();
+      expect(scrolls, isEmpty, reason: which);
+      expect(_scrollbar(tester), isNot(paints..rrect()), reason: which);
+      expect(controller.offset, newestFirst ? 0 : 30 * 26 - 104, reason: which);
+    }
+  });
+
+  testWidgets('the frame that brings a line shows it, and so does the frame that changes the size of the view', (
+    WidgetTester tester,
+  ) async {
+    List<KkLogEntry> entries = <KkLogEntry>[for (int i = 0; i < 30; i++) _entry(i)];
+    double height = 130;
+    late StateSetter rebuild;
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkBox(
+            width: 600,
+            height: height,
+            child: KkDataLog(entries: entries, controller: controller, boot: false),
+          );
+        },
+      ),
+      motion: true,
+    );
+    List<String> events(int from, int to) => <String>[for (int i = from; i <= to; i++) 'EVENT $i'];
+
+    // A line with every frame, one frame for each.
+    for (int i = 30; i < 60; i++) {
+      rebuild(() => entries = <KkLogEntry>[...entries, _entry(i)]);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(controller.offset, (i + 1) * 26 - 104, reason: 'EVENT $i');
+      expect(_messages(tester), events(i - 3, i));
+    }
+    // The log went there by itself. Nobody scrolled, and no scrollbar thumb is out.
+    expect(_scrollbar(tester), isNot(paints..rrect()));
+
+    // The view gets shorter and taller: its newest line stays at the foot of it.
+    rebuild(() => height = 104);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(controller.offset, 60 * 26 - 78);
+    expect(_messages(tester), events(57, 59));
+    rebuild(() => height = 182);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(controller.offset, 60 * 26 - 156);
+    expect(_messages(tester), events(54, 59));
+
+    // Lines go and one comes, in one frame.
+    rebuild(() => entries = <KkLogEntry>[...entries.skip(20), _entry(60)]);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(controller.offset, 41 * 26 - 156);
+    expect(_messages(tester), events(55, 60));
+
+    // The reader scrolls away in the very frame that brings a line, and stays where that was.
+    await tester.drag(find.byType(Scrollable), const Offset(0, 80));
+    final double away = controller.offset;
+    expect(away, lessThan(41 * 26 - 156 - 26));
+    rebuild(() => entries = <KkLogEntry>[...entries, _entry(61)]);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(controller.offset, away);
+    expect(_messages(tester), isNot(contains('EVENT 61')));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a view that comes back to the end its scroll position knows of goes on to the newest line', (
+    WidgetTester tester,
+  ) async {
+    List<KkLogEntry> entries = <KkLogEntry>[for (int i = 0; i < 60; i++) _entry(i)];
+    late StateSetter rebuild;
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkBox(
+            width: 600,
+            child: KkDataLog(entries: entries, maxHeight: 104, controller: controller),
+          );
+        },
+      ),
+    );
+    // The reader is at the top when three lines arrive at the far end. None of the rows that are built
+    // changes, and a list with nothing to lay out does not measure itself again: its scroll position may go on
+    // ending at EVENT 59 until the view moves.
+    controller.jumpTo(0);
+    await tester.pump();
+    rebuild(() => entries = <KkLogEntry>[...entries, _entry(60), _entry(61), _entry(62)]);
+    await tester.pump();
+    expect(controller.offset, 0);
+
+    // Back to the newest line, the way an app does it: to the end that the position knows of.
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    expect(controller.position.maxScrollExtent, 63 * 26 - 104);
+    expect(controller.offset, 63 * 26 - 104);
+    expect(_messages(tester), <String>['EVENT 59', 'EVENT 60', 'EVENT 61', 'EVENT 62']);
+    // The log is held again, and follows.
+    rebuild(() => entries = <KkLogEntry>[...entries, _entry(63)]);
+    await tester.pump();
+    expect(controller.offset, 64 * 26 - 104);
+    expect(_messages(tester).last, 'EVENT 63');
+  });
+
+  testWidgets('a log that holds its newest line stays on it when the order of the list is turned', (
+    WidgetTester tester,
+  ) async {
+    List<KkLogEntry> entries = <KkLogEntry>[for (int i = 0; i < 30; i++) _entry(i)];
+    bool newestFirst = false;
+    late StateSetter rebuild;
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkBox(
+            width: 600,
+            child: KkDataLog(entries: entries, maxHeight: 104, controller: controller, newestFirst: newestFirst),
+          );
+        },
+      ),
+    );
+    void turn() => rebuild(() {
+      newestFirst = !newestFirst;
+      entries = entries.reversed.toList();
+    });
+
+    expect(controller.offset, 30 * 26 - 104);
+    turn();
+    await tester.pump();
+    expect(controller.offset, 0);
+    expect(_messages(tester), <String>['EVENT 29', 'EVENT 28', 'EVENT 27', 'EVENT 26']);
+    turn();
+    await tester.pump();
+    expect(controller.offset, 30 * 26 - 104);
+    expect(_messages(tester), <String>['EVENT 26', 'EVENT 27', 'EVENT 28', 'EVENT 29']);
+
+    // A view that the reader took away from the newest line is left where it is.
+    controller.jumpTo(260);
+    await tester.pump();
+    turn();
+    await tester.pump();
+    expect(controller.offset, 260);
+  });
+
+  testWidgets('scroll physics that put the view back do not keep a log in its layout', (WidgetTester tester) async {
+    List<KkLogEntry> entries = <KkLogEntry>[for (int i = 0; i < 30; i++) _entry(i)];
+    late StateSetter rebuild;
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    _StubbornPhysics.asked = 0;
+    await pumpKk(
+      tester,
+      ScrollConfiguration(
+        behavior: const _StubbornBehavior(),
+        child: StatefulBuilder(
+          builder: (BuildContext context, StateSetter setState) {
+            rebuild = setState;
+            return KkBox(
+              width: 600,
+              child: KkDataLog(entries: entries, maxHeight: 104, controller: controller),
+            );
+          },
+        ),
+      ),
+    );
+    // Physics are not asked when a view is first laid out.
+    expect(controller.offset, 30 * 26 - 104);
+    expect(_StubbornPhysics.asked, 0);
+
+    // The log sends its view to the new line once, the physics take it back, and that is where it stays.
+    for (int i = 30; i < 33; i++) {
+      rebuild(() => entries = <KkLogEntry>[...entries, _entry(i)]);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(controller.position.maxScrollExtent, (i + 1) * 26 - 104);
+      expect(controller.offset, 30 * 26 - 104);
+    }
+    expect(_StubbornPhysics.asked, 3);
   });
 
   testWidgets('with autoScroll off a log starts at its first line and only follows once it is on and at the end', (
@@ -748,18 +1015,33 @@ void main() {
     expect(_shown(tester, 'RETRY 11'), 1);
     expect(_rowFill(tester, 'RETRY 11')!.a, 0);
 
-    // Lines are dropped and the log is not built again yet: the rows that scroll into view meanwhile are those
-    // of the list as the log last read it.
-    entries.removeRange(0, 8);
+    // Sixty lines, and the view at the last of them: the list keeps rows for what is in view and for 250px on
+    // either side of it, so the first lines have no row now.
+    rebuild(() => entries.addAll(<KkLogEntry>[for (int i = 13; i < 61; i++) line(i)]));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(entries, hasLength(60));
+    expect(controller.offset, 60 * 26 - 104);
+    expect(_messages(tester), <String>['EVENT 57', 'EVENT 58', 'EVENT 59', 'EVENT 60']);
+    expect(find.text('EVENT 0', skipOffstage: false), findsNothing);
+
+    // Lines are dropped and the log is not built again yet. The rows that the list has to build meanwhile, as
+    // they scroll into view, are those of the list as the log last read it: fourteen of them here, where the
+    // list of the owner has ten lines left.
+    entries.removeRange(0, 50);
     controller.jumpTo(0);
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(_messages(tester), <String>['EVENT 0', 'EVENT 1', 'EVENT 2', 'EVENT 3']);
+    expect(find.text('EVENT 9', skipOffstage: false), findsOneWidget);
+    expect(find.text('EVENT 51', skipOffstage: false), findsNothing);
     rebuild(() {});
     await tester.pump();
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(_messages(tester), <String>['EVENT 8', 'EVENT 9', 'RETRY 11', 'EVENT 12']);
+    expect(controller.position.maxScrollExtent, 10 * 26 - 104);
+    expect(_messages(tester), <String>['EVENT 51', 'EVENT 52', 'EVENT 53', 'EVENT 54']);
     await tester.pumpWidget(const SizedBox());
   });
 

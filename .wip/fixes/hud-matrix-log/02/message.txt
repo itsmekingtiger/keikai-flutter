@@ -1,3 +1,0 @@
-Test that a KkDataLog line keeps the keyboard focus as lines arrive
-
-A focused line lost the focus, its ring and its place in the Tab order each time a line was added above it or the oldest line was dropped, because its row was built anew. Rows now move with their lines, and this pins the keyboard side of that: the focus node, the ring, Enter and the next Tab stay with the line.

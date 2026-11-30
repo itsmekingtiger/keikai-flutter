@@ -17,6 +17,11 @@ import 'option_label.dart';
 ///
 /// Both words are always shown, so they are left out of what a screen reader
 /// is told: it hears the label, and from the switch itself whether it is on.
+/// A word of your own in the lit cell ([offLabel], [onLabel]) says more than
+/// on or off, so it is given as the value of the switch.
+///
+/// The words in the cells are no name. A switch without [label] and [cjk]
+/// needs a [semanticLabel].
 class KkSwitch extends StatelessWidget {
   const KkSwitch({
     super.key,
@@ -52,8 +57,18 @@ class KkSwitch extends StatelessWidget {
   final FocusNode? focusNode;
   final bool autofocus;
 
-  /// Replaces the visible label for screen readers.
+  /// Replaces the visible label for screen readers. A switch that has neither
+  /// [label] nor [cjk] needs one: the words in its cells are not read, so
+  /// without it the switch has no name.
   final String? semanticLabel;
+
+  /// What the lit cell tells a screen reader beyond on or off: the word in it,
+  /// as it is shown, unless that is the plain OFF or ON which the state of the
+  /// switch says already.
+  String? get _litWord {
+    final String word = (value ? onLabel : offLabel).toUpperCase();
+    return word.isEmpty || word == (value ? 'ON' : 'OFF') ? null : word;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -90,11 +105,10 @@ class KkSwitch extends StatelessWidget {
       button: false,
       toggled: value,
       semanticLabel: semanticLabel,
-      excludeSemantics: semanticLabel != null,
       builder: (BuildContext context, KkStates raw) {
         final KkStates s = KkStateOverride.resolve(context, raw);
         final Color edge = !live ? c.offline : (value ? c.signal : c.inkFaint);
-        return KkRow(
+        final Widget row = KkRow(
           shrinkWrap: true,
           gap: m.space2,
           clip: Clip.hardEdge,
@@ -129,10 +143,19 @@ class KkSwitch extends StatelessWidget {
             ),
             if (hasLabel)
               KkFlexible(
-                child: KkOptionLabel(label: label, cjk: cjk, color: live ? c.ink : c.inkFaint),
+                // A semantic label is read instead of the label beside the
+                // track, not with it.
+                child: ExcludeSemantics(
+                  excluding: semanticLabel != null,
+                  child: KkOptionLabel(label: label, cjk: cjk, color: live ? c.ink : c.inkFaint),
+                ),
               ),
           ],
         );
+        // The word of the lit cell is left out with the track. Where it is a
+        // word of its own it is the value of the switch, with or without a
+        // semantic label.
+        return Semantics(value: _litWord, child: row);
       },
     );
   }

@@ -60,18 +60,41 @@ Future<Color Function(Offset at)> _shoot(WidgetTester tester) async {
   final RenderRepaintBoundary boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(_shot));
   late ByteData bytes;
   late int width;
+  late int height;
   await tester.runAsync(() async {
     final ui.Image image = await boundary.toImage();
     width = image.width;
+    height = image.height;
     bytes = (await image.toByteData())!;
     image.dispose();
   });
   return (Offset at) {
     final Offset local = boundary.globalToLocal(at);
+    if (local.dx < 0 || local.dy < 0 || local.dx >= width || local.dy >= height) {
+      fail('$at is not on the picture of the boundary, which is $width by $height.');
+    }
     // Bytes are red, green, blue, alpha.
     final int i = (local.dy.floor() * width + local.dx.floor()) * 4;
     return Color.fromARGB(bytes.getUint8(i + 3), bytes.getUint8(i), bytes.getUint8(i + 1), bytes.getUint8(i + 2));
   };
+}
+
+/// How many of the screen pixels that lie wholly in [rect] are not of the colour [ground]: what is painted there.
+int _inked(Color Function(Offset at) shot, Rect rect, Color ground) {
+  int count = 0;
+  for (int y = rect.top.ceil(); y < rect.bottom.floor(); y++) {
+    for (int x = rect.left.ceil(); x < rect.right.floor(); x++) {
+      if (shot(Offset(x + 0.5, y + 0.5)).toARGB32() != ground.toARGB32()) count++;
+    }
+  }
+  return count;
+}
+
+/// How much of the label [text] of a segment is on screen: the pixels inside its box that are not the bare ground
+/// of the segment, which is read 4px inside the segment's corner.
+int _labelInk(WidgetTester tester, Color Function(Offset at) shot, String text) {
+  final Rect segment = tester.getRect(find.ancestor(of: find.text(text), matching: find.byType(KkBox)).first);
+  return _inked(shot, tester.getRect(find.text(text)), shot(segment.topLeft + const Offset(4, 4)));
 }
 
 void _noop() {}
@@ -359,12 +382,16 @@ void main() {
       final List<String> changes = <String>[];
       await pumpKk(
         tester,
-        KkBox(
-          width: 300,
-          alignment: Alignment.topLeft,
-          child: KkSegmented<String>(segments: modes, value: 'auto', onChanged: changes.add),
+        RepaintBoundary(
+          key: _shot,
+          child: KkBox(
+            width: 300,
+            alignment: Alignment.topLeft,
+            child: KkSegmented<String>(segments: modes, value: 'auto', onChanged: changes.add),
+          ),
         ),
       );
+      final Color Function(Offset at) shot = await _shoot(tester);
       final Rect frame = tester.getRect(find.byType(KkSegmented<String>));
       expect(frame.size, const Size(300, 32));
       // Each of the four needs more than a quarter of the 298px inside the outline, so each gets a quarter.
@@ -374,16 +401,20 @@ void main() {
         expect(segment.left, moreOrLessEquals(left, epsilon: 0.01), reason: label);
         expect(segment.width, moreOrLessEquals(74.5, epsilon: 0.01), reason: label);
         left = segment.right;
-        // The label is the part that gives way, 12px before the end of the segment as ever.
+        // The label is the part that gives way, 12px before the end of the segment as ever. It is cut there: the
+        // few pixels it has left show the start of its first letter.
         final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text(label));
-        expect(text.overflow, TextOverflow.ellipsis, reason: label);
         expect(text.size.width, lessThan(text.getMaxIntrinsicWidth(double.infinity)), reason: label);
         expect(segment.right - tester.getRect(find.text(label)).right, moreOrLessEquals(12, epsilon: 0.01));
+        expect(_labelInk(tester, shot, label), greaterThan(0), reason: '$label is cut, not left out');
       }
       expect(left, moreOrLessEquals(frame.right - 1, epsilon: 0.01), reason: 'the last one ends at the outline');
       // The lamp and the word before the label are whole.
       final Rect drill = tester.getRect(find.ancestor(of: find.text('DRILL'), matching: find.byType(KkBox)).first);
       expect(tester.getRect(find.text('訓練')).right, lessThan(tester.getRect(find.text('DRILL')).left));
+      for (final String word in <String>['自動', '平時', '警報', '訓練']) {
+        expect(_labelInk(tester, shot, word), greaterThan(40), reason: word);
+      }
       await tester.tapAt(drill.center);
       expect(changes, <String>['drill']);
       expect(tester.takeException(), isNull);
@@ -412,6 +443,17 @@ void main() {
       // With exactly the width it needs, and with more, nothing changes.
       await pumpKk(tester, build(needed));
       expect(widths(), own);
+      // A parent that makes the control as wide as it asked to be adds the same widths up in its own way, and
+      // may come out a last digit below them. That is not too little room: no segment is touched.
+      await pumpKk(tester, build(needed - 0.004));
+      expect(widths(), own);
+      for (final String label in labels) {
+        final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text(label));
+        expect(text.size.width, text.getMaxIntrinsicWidth(double.infinity), reason: label);
+      }
+      await pumpKk(tester, IntrinsicWidth(child: build(null)));
+      expect(tester.getSize(find.byType(KkSegmented<String>)).width, moreOrLessEquals(needed, epsilon: 0.001));
+      expect(widths(), own);
       // A column stretches the frame; the segments keep their widths at its start.
       await pumpKk(
         tester,
@@ -439,6 +481,102 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testChecked('segments that gave way are laid out again when their content changes', (WidgetTester tester) async {
+      Widget build(List<String> labels, {double scale = 1, bool lamp = true, Key? key}) => Builder(
+        builder: (BuildContext context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+          child: KkBox(
+            width: 300,
+            alignment: Alignment.topLeft,
+            child: KkSegmented<int>(
+              key: key,
+              segments: <KkSegment<int>>[
+                for (int i = 0; i < labels.length; i++) KkSegment<int>(value: i, label: labels[i]),
+              ],
+              value: 0,
+              lamp: lamp,
+              onChanged: (int v) {},
+            ),
+          ),
+        ),
+      );
+      // The frame of the control and then each of its segments.
+      List<Rect> rects(List<String> labels) => <Rect>[
+        tester.getRect(find.byType(KkSegmented<int>)),
+        for (final String label in labels)
+          tester.getRect(find.ancestor(of: find.text(label.toUpperCase()), matching: find.byType(KkBox)).first),
+      ];
+      bool whole(String label) {
+        final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text(label.toUpperCase()));
+        return text.size.width == text.getMaxIntrinsicWidth(double.infinity);
+      }
+
+      // Turns the control [from] into the one that [to] builds, in the same tree, and compares what comes of it
+      // with that control laid out for the first time, under a new key.
+      Future<void> change(
+        Widget from,
+        Widget Function(Key? key) to,
+        List<String> labels, {
+        required String reason,
+      }) async {
+        await pumpKk(tester, from);
+        await tester.pumpWidget(kkHarness(to(null)));
+        final List<Rect> changed = rects(labels);
+        await tester.pumpWidget(kkHarness(to(UniqueKey())));
+        expect(changed, rects(labels), reason: reason);
+      }
+
+      // Two long labels share the width, each held to half of it. One of them becomes short: it takes what it
+      // needs now, and the other one, which was cut, is whole.
+      const List<String> long = <String>['first long label alpha', 'second long label beta'];
+      const List<String> short = <String>['a', 'second long label beta'];
+      await pumpKk(tester, build(long));
+      expect(rects(long)[1].width, moreOrLessEquals(149, epsilon: 0.01));
+      expect(whole(long[1]), isFalse);
+      await change(build(long), (Key? key) => build(short, key: key), short, reason: 'a label became short');
+      expect(whole(short[1]), isTrue);
+      expect(rects(short)[0].width, lessThan(300), reason: 'the control fits now');
+      // And long again, in a control that had room for all of it before.
+      await change(build(short), (Key? key) => build(long, key: key), long, reason: 'a label became long');
+      expect(whole(long[1]), isFalse);
+
+      // All the labels change at once, and the control no longer needs the whole width.
+      const List<String> words = <String>['betriebsbereit', 'alarmzustand', 'uebungsbetrieb'];
+      const List<String> codes = <String>['ready', 'alert', 'drill'];
+      await change(build(words), (Key? key) => build(codes, key: key), codes, reason: 'every label became short');
+      expect(rects(codes)[0].width, lessThan(300));
+
+      // Not the words change but the size they are set in.
+      const List<String> states = <String>['nominal', 'trouble', 'offline'];
+      await change(
+        build(states, scale: 1.6),
+        (Key? key) => build(states, key: key),
+        states,
+        reason: 'the text became smaller',
+      );
+      expect(states.every(whole), isTrue);
+      await change(
+        build(states),
+        (Key? key) => build(states, scale: 1.6, key: key),
+        states,
+        reason: 'the text became larger',
+      );
+      expect(states.any(whole), isFalse);
+
+      // Nor the text at all: without their lamps the segments are narrower, and all four fit.
+      const List<String> four = <String>['nominal', 'trouble', 'offline', 'standby'];
+      await pumpKk(tester, build(four));
+      expect(four.any(whole), isFalse);
+      await change(
+        build(four),
+        (Key? key) => build(four, lamp: false, key: key),
+        four,
+        reason: 'the lamps were taken out',
+      );
+      expect(four.every(whole), isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
     testChecked('expand: the shares stay equal when the labels need more, and the labels give way', (
       WidgetTester tester,
     ) async {
@@ -463,24 +601,179 @@ void main() {
       }
       await pumpKk(
         tester,
-        KkBox(
-          width: 122,
-          child: KkSegmented<String>(
-            segments: _ranges,
-            value: '6h',
-            expand: true,
-            lamp: false,
-            onChanged: (String v) {},
+        RepaintBoundary(
+          key: _shot,
+          child: KkBox(
+            width: 122,
+            child: KkSegmented<String>(
+              segments: _ranges,
+              value: '6h',
+              expand: true,
+              lamp: false,
+              onChanged: (String v) {},
+            ),
           ),
         ),
       );
+      final Color Function(Offset at) shot = await _shoot(tester);
       for (final String label in <String>['1H', '6H', '24H', '7D']) {
         expect(_boxAround(tester, label).size.width, 30, reason: label);
+        // 30px less the 22px of padding leave 8px for a label. None of the four fits: each is cut after 8px, and
+        // what is left of it is painted.
+        final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text(label));
+        expect(text.size.width, moreOrLessEquals(8, epsilon: 0.01), reason: label);
+        expect(text.getMaxIntrinsicWidth(double.infinity), greaterThan(8), reason: label);
+        expect(_labelInk(tester, shot, label), greaterThan(0), reason: '$label is cut, not left out');
       }
-      // 30px less the 22px of padding leave 8px for a label: '24H' does not fit and ends in an ellipsis.
-      final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text('24H'));
-      expect(text.size.width, moreOrLessEquals(8, epsilon: 0.01));
-      expect(text.didExceedMaxLines, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked('a label that is held short is cut at its end, never left out', (WidgetTester tester) async {
+      // The range control of the design: two glyphs a label, each narrower than one glyph and an ellipsis.
+      const List<String> labels = <String>['1H', '6H', '24H', '7D'];
+      Widget build(double? width) => RepaintBoundary(
+        key: _shot,
+        child: KkBox(
+          width: width,
+          alignment: Alignment.topLeft,
+          child: KkSegmented<String>(segments: _ranges, value: '1h', onChanged: (String v) {}),
+        ),
+      );
+      await pumpKk(tester, build(null));
+      final double needed = tester.getSize(find.byType(KkSegmented<String>)).width;
+      Color Function(Offset at) shot = await _shoot(tester);
+      final Map<String, int> whole = <String, int>{
+        for (final String label in labels) label: _labelInk(tester, shot, label),
+      };
+      final Map<String, double> own = <String, double>{
+        for (final String label in labels) label: tester.getSize(find.text(label)).width,
+      };
+
+      // Short by a fraction of a pixel, by a few pixels, and by more than a tenth of its width.
+      for (final double short in <double>[0.4, 3, 7, 10, 25]) {
+        await pumpKk(tester, build(needed - short));
+        shot = await _shoot(tester);
+        final Rect frame = tester.getRect(find.byType(KkSegmented<String>));
+        expect(frame.width, moreOrLessEquals(needed - short, epsilon: 0.01));
+        // Half a pixel is too little room already: the last segment ends at the outline, not on it.
+        final Rect last = tester.getRect(find.ancestor(of: find.text('7D'), matching: find.byType(KkBox)).first);
+        expect(last.right, moreOrLessEquals(frame.right - 1, epsilon: 0.01), reason: '${short}px short');
+        for (final String label in labels) {
+          final String reason = '$label, ${short}px short';
+          final double width = tester.getSize(find.text(label)).width;
+          final int ink = _labelInk(tester, shot, label);
+          expect(ink, greaterThan(0), reason: reason);
+          // What it loses is what it is short by: a label that keeps nine tenths of its width keeps most of its ink.
+          if (width >= own[label]! * 0.9) expect(ink, greaterThan(whole[label]! * 0.6), reason: reason);
+        }
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked('the segments are as tall as the frame, also where a parent makes it taller or lower', (
+      WidgetTester tester,
+    ) async {
+      final Widget control = KkSegmented<String>(segments: _ranges, value: '6h', onChanged: (String v) {});
+      const List<String> labels = <String>['1H', '6H', '24H', '7D'];
+      // A box with a minimum height: the frame is 44 high and the segments fill it inside the outline.
+      await pumpKk(tester, KkBox(minHeight: 44, child: control));
+      Rect frame = tester.getRect(find.byType(KkSegmented<String>));
+      expect(frame.height, 44);
+      for (final String label in labels) {
+        final Rect segment = tester.getRect(find.ancestor(of: find.text(label), matching: find.byType(KkBox)).first);
+        expect(segment.top, frame.top + 1, reason: label);
+        expect(segment.height, 42, reason: label);
+        // The text stays in the middle of the segment.
+        expect(tester.getRect(find.text(label)).center.dy, moreOrLessEquals(frame.center.dy, epsilon: 0.01));
+      }
+      expect(_boxAround(tester, '6H').decoration!.fill, c.signal, reason: 'the fill is the 42px box');
+
+      // A row that stretches its children to the tallest one fixes the height: 50px, 48px inside the outline.
+      await pumpKk(
+        tester,
+        KkRow(
+          shrinkWrap: true,
+          cross: KkCrossAlign.stretch,
+          children: <Widget>[control, const KkBox(width: 10, height: 50)],
+        ),
+      );
+      frame = tester.getRect(find.byType(KkSegmented<String>));
+      expect(frame.height, 50);
+      for (final String label in labels) {
+        expect(_boxAround(tester, label).size.height, 48, reason: label);
+      }
+      // And as low as a frame that has less room than they would like: in 20px they are 18px, not cut off at 30.
+      await pumpKk(tester, KkBox(height: 20, alignment: Alignment.topLeft, child: control));
+      expect(tester.getSize(find.byType(KkSegmented<String>)).height, 20);
+      for (final String label in labels) {
+        expect(_boxAround(tester, label).size.height, 18, reason: label);
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked(
+      'asked how wide it would like to be, it says the sum of its segments, or with expand the widest for each',
+      (WidgetTester tester) async {
+        Widget control({bool expand = false}) =>
+            KkSegmented<String>(segments: _ranges, value: '6h', expand: expand, onChanged: (String v) {});
+        const List<String> labels = <String>['1H', '6H', '24H', '7D'];
+        List<double> widths() => <double>[for (final String label in labels) _boxAround(tester, label).size.width];
+        RenderBox box() => tester.renderObject<RenderBox>(find.byType(KkSegmented<String>));
+
+        await pumpKk(tester, control());
+        final List<double> own = widths();
+        final double sum = own.reduce((double a, double b) => a + b);
+        final double widest = own.reduce((double a, double b) => a > b ? a : b);
+        expect(widest, own[2], reason: '24H is the widest');
+        expect(box().getMinIntrinsicWidth(double.infinity), moreOrLessEquals(sum + 2, epsilon: 0.01));
+        expect(box().getMaxIntrinsicWidth(double.infinity), moreOrLessEquals(sum + 2, epsilon: 0.01));
+        expect(box().getMinIntrinsicHeight(double.infinity), 32);
+        expect(box().getMaxIntrinsicHeight(double.infinity), 32);
+
+        // With expand every segment is as wide as the widest: that is what the control asks for, so a parent that
+        // gives it what it asks for does not cut the widest label.
+        await pumpKk(tester, IntrinsicWidth(child: control(expand: true)));
+        expect(box().getMaxIntrinsicWidth(double.infinity), moreOrLessEquals(widest * 4 + 2, epsilon: 0.01));
+        expect(box().getMinIntrinsicWidth(double.infinity), moreOrLessEquals(widest * 4 + 2, epsilon: 0.01));
+        expect(tester.getSize(find.byType(KkSegmented<String>)).width, moreOrLessEquals(widest * 4 + 2, epsilon: 0.01));
+        for (final String label in labels) {
+          expect(_boxAround(tester, label).size.width, moreOrLessEquals(widest, epsilon: 0.01), reason: label);
+          final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text(label));
+          expect(text.size.width, text.getMaxIntrinsicWidth(double.infinity), reason: label);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testChecked('expand: it takes the width there is, and where there is no end to it the segments keep their own', (
+      WidgetTester tester,
+    ) async {
+      Widget control(List<KkSegment<String>> segments) =>
+          KkSegmented<String>(segments: segments, value: '6h', expand: true, onChanged: (String v) {});
+      const List<String> labels = <String>['1H', '6H', '24H', '7D'];
+      List<double> widths() => <double>[for (final String label in labels) _boxAround(tester, label).size.width];
+      await pumpKk(tester, KkSegmented<String>(segments: _ranges, value: '6h', onChanged: (String v) {}));
+      final List<double> own = widths();
+
+      // Offered up to 402px, it takes them all. So does a control without a segment to fill them.
+      await pumpKk(tester, KkBox(width: 402, alignment: Alignment.topLeft, child: control(_ranges)));
+      expect(tester.getSize(find.byType(KkSegmented<String>)), const Size(402, 32));
+      expect(widths(), <double>[100, 100, 100, 100]);
+      await pumpKk(
+        tester,
+        KkBox(width: 402, alignment: Alignment.topLeft, child: control(const <KkSegment<String>>[])),
+      );
+      expect(tester.getSize(find.byType(KkSegmented<String>)), const Size(402, 2));
+
+      // In a view that scrolls sideways there is no width to share.
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 160,
+          child: KkScroll(axis: Axis.horizontal, child: control(_ranges)),
+        ),
+      );
+      expect(widths(), own);
       expect(tester.takeException(), isNull);
     });
 
@@ -564,6 +857,25 @@ void main() {
         ),
       );
       expect(_ringsOf(tester, control), isEmpty, reason: 'a disabled control never looks focused');
+    });
+
+    testWidgets('the focus of the keyboard goes before a pinned one', (WidgetTester tester) async {
+      // A catalogue pins the focus of a specimen and does not follow its value. Whoever walks through the
+      // specimen with the keyboard still sees where the focus is.
+      await pumpKk(
+        tester,
+        KkStateOverride(
+          focused: true,
+          child: KkSegmented<String>(segments: _ranges, value: '6h', onChanged: (String v) {}),
+        ),
+      );
+      final Finder control = find.byType(KkSegmented<String>);
+      await _press(tester, LogicalKeyboardKey.tab);
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, '6H')]);
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+      // The value stayed, and with it the tab stop that the pinned focus is shown on. The focus is on 7D.
+      expect(_boxAround(tester, '6H').decoration!.fill, c.signal);
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, '7D')]);
     });
 
     testWidgets('adding and removing segments keeps working', (WidgetTester tester) async {
@@ -669,6 +981,23 @@ void main() {
       await _press(tester, LogicalKeyboardKey.home);
       expect(position.pixels, 0);
       expect(last, isNull, reason: 'the focus moved, nothing was toggled');
+    });
+
+    testWidgets('a pinned focus state rings the first segment, until the keyboard has the focus', (
+      WidgetTester tester,
+    ) async {
+      await pumpKk(
+        tester,
+        KkStateOverride(
+          focused: true,
+          child: KkSegmented<int>.multi(segments: channels, values: const <int>{3}, onValuesChanged: (Set<int> v) {}),
+        ),
+      );
+      final Finder control = find.byType(KkSegmented<int>);
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, 'CH.1')]);
+      await _press(tester, LogicalKeyboardKey.tab);
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, 'CH.2')]);
     });
 
     testWidgets('a segment that is removed with the focus does not leave its ring behind', (WidgetTester tester) async {
@@ -790,6 +1119,9 @@ void main() {
       expect(tester.getRect(find.byType(KkChip)).right - button.right, 5);
       await tester.tap(remove, warnIfMissed: false);
       expect(removed, 1);
+      // A chip with nothing to say is the button in its padding, with no gap before it.
+      await pumpKk(tester, KkChip.input(label: '', onRemove: () {}));
+      expect(tester.getSize(find.byType(KkChip)), const Size(38, 28));
     });
 
     testWidgets('input: the remove button is reachable by keyboard', (WidgetTester tester) async {
@@ -833,6 +1165,100 @@ void main() {
       expect(tester.getRect(find.text('宛先')).left - chip.left, 13);
       await tester.tapAt(button.center);
       expect(removed, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked('input: a cjk word too long for the space is cut and the remove button stays in the chip', (
+      WidgetTester tester,
+    ) async {
+      // A value the user entered may come as the word alone, and as long as it likes.
+      const String word = '非常用ディーゼル発電機二号系統冷却水ポンプ';
+      int removed = 0;
+      Widget build(double? width, String label) => RepaintBoundary(
+        key: _shot,
+        child: KkBox(
+          fill: c.bg000,
+          alignment: Alignment.topLeft,
+          child: KkBox(
+            width: width,
+            alignment: Alignment.topLeft,
+            child: KkWrap(
+              gap: 8,
+              children: <Widget>[KkChip.input(label: label, cjk: word, onRemove: () => removed++)],
+            ),
+          ),
+        ),
+      );
+      await pumpKk(tester, build(null, ''));
+      final double needed = tester.getSize(find.byType(KkChip)).width;
+      expect(needed, greaterThan(250));
+
+      // Far too little room, room for the word but not for the button after it, a label behind the word, and
+      // then chips that have no room for any of the word: 44px hold the gap and the button, 38px the button.
+      for (final (double width, String label) in <(double, String)>[
+        (200, ''),
+        (120, ''),
+        (needed - 12, ''),
+        (200, 'pump 2'),
+        (44, ''),
+        (41, 'pump 2'),
+        (38, ''),
+      ]) {
+        final String reason = '$width wide, label "$label"';
+        await pumpKk(tester, build(width, label));
+        final Rect chip = tester.getRect(find.byType(KkChip));
+        expect(chip.width, width, reason: reason);
+        final Finder remove = find.ancestor(of: find.byType(KkIcon), matching: find.byType(KkBox)).first;
+        final Rect button = tester.getRect(remove);
+        expect(tester.getSize(remove), const Size(20, 20), reason: reason);
+        expect(chip.right - button.right, moreOrLessEquals(5, epsilon: 0.01), reason: reason);
+        // The word starts where it always does. It is cut 6px before the button: the gap between them is bare,
+        // and so is the padding behind the button.
+        expect(tester.getRect(find.text(word)).left - chip.left, 13, reason: reason);
+        final Color Function(Offset at) shot = await _shoot(tester);
+        final Rect inside = chip.deflate(1);
+        final double cut = button.left - 6;
+        expect(
+          _inked(
+            shot,
+            Rect.fromLTRB(cut < inside.left ? inside.left : cut, inside.top, button.left, inside.bottom),
+            c.bg100,
+          ),
+          0,
+          reason: reason,
+        );
+        expect(
+          _inked(shot, Rect.fromLTRB(button.right, inside.top, inside.right, inside.bottom), c.bg100),
+          0,
+          reason: reason,
+        );
+        if (width >= 120) {
+          expect(
+            _inked(shot, Rect.fromLTRB(cut - 24, inside.top, cut, inside.bottom), c.bg100),
+            greaterThan(20),
+            reason: '$reason: the word runs up to the cut',
+          );
+        }
+        // The whole button is there to be pressed, at its far corners too.
+        for (final Offset at in <Offset>[
+          button.center,
+          button.topLeft + const Offset(1, 1),
+          button.bottomRight - const Offset(1, 1),
+        ]) {
+          removed = 0;
+          await tester.tapAt(at);
+          expect(removed, 1, reason: '$reason, pressed at $at');
+        }
+      }
+
+      // A chip without room for the button itself cuts it at its padding. Nothing is painted over the outline
+      // or beside the chip.
+      await pumpKk(tester, build(30, ''));
+      final Rect chip = tester.getRect(find.byType(KkChip));
+      expect(chip.width, 30);
+      final Color Function(Offset at) shot = await _shoot(tester);
+      expect(_inked(shot, Rect.fromLTRB(chip.right - 5, chip.top + 1, chip.right - 1, chip.bottom - 1), c.bg100), 0);
+      expect(_inked(shot, Rect.fromLTRB(chip.right, chip.top, chip.right + 40, chip.bottom), c.bg000), 0);
       expect(tester.takeException(), isNull);
     });
 
@@ -1335,7 +1761,14 @@ void main() {
       expect(marks.at(11), mark(c.offline, core: false));
     });
 
-    testWidgets('the mark: a hovered option is outlined in signal, unless it is disabled', (WidgetTester tester) async {
+    testWidgets('the mark: a hovered option is outlined in signal, and a disabled one is never hovered', (
+      WidgetTester tester,
+    ) async {
+      final Finder marks = find.descendant(of: find.byType(KkRadioGroup<String>), matching: find.byType(CustomPaint));
+      PaintPattern outline(Color edge) => paints
+        ..path(color: c.bg100, style: PaintingStyle.fill)
+        ..path(color: edge, style: PaintingStyle.stroke, strokeWidth: 1.5);
+      // A pinned hover state shows on every live option. It is not for a disabled one.
       await pumpKk(
         tester,
         KkStateOverride(
@@ -1343,11 +1776,18 @@ void main() {
           child: KkRadioGroup<String>(options: _modes, value: null, onChanged: (String v) {}),
         ),
       );
-      final Finder marks = find.descendant(of: find.byType(KkRadioGroup<String>), matching: find.byType(CustomPaint));
-      PaintPattern outline(Color edge) => paints
-        ..path(color: c.bg100, style: PaintingStyle.fill)
-        ..path(color: edge, style: PaintingStyle.stroke, strokeWidth: 1.5);
       expect(marks.at(0), outline(c.signal));
+      expect(marks.at(2), outline(c.offline));
+
+      // Nor does a pointer hover over a disabled option: the mark under it stays as it is.
+      await pumpKk(tester, KkRadioGroup<String>(options: _modes, value: null, onChanged: (String v) {}));
+      expect(marks.at(1), outline(c.inkFaint));
+      final TestGesture mouse = await hoverOn(tester, find.text('MANUAL'));
+      expect(marks.at(1), outline(c.signal));
+      expect(marks.at(0), outline(c.inkFaint), reason: 'only the option under the pointer');
+      await mouse.moveTo(tester.getCenter(find.text('LOCKED')));
+      await tester.pump();
+      expect(marks.at(1), outline(c.inkFaint));
       expect(marks.at(2), outline(c.offline));
     });
 
@@ -1491,6 +1931,13 @@ void main() {
             KkSwitch(value: true, label: 'aux power', cjk: '補助電源', onChanged: (bool v) {}),
             KkSwitch(value: false, offLabel: 'safe', onLabel: 'armed', label: 'master arm', onChanged: (bool v) {}),
             KkSwitch(value: false, onChanged: (bool v) {}),
+            KkSwitch(
+              value: true,
+              label: 'aux power',
+              cjk: '補助電源',
+              semanticLabel: 'Auxiliary power',
+              onChanged: (bool v) {},
+            ),
           ],
         ),
       );
@@ -1502,6 +1949,56 @@ void main() {
       );
       expect(node(1), isSemantics(label: 'MASTER ARM', hasToggledState: true, isToggled: false));
       expect(node(2), isSemantics(label: '', hasToggledState: true, isToggled: false, hasTapAction: true));
+      // OFF and ON are what "toggled" says already: they are not given a second time, as the value.
+      expect(node(0).value, isEmpty);
+      expect(node(2).value, isEmpty);
+      // A semantic label is read instead of the label beside the track, not with it.
+      expect(node(3), isSemantics(label: 'Auxiliary power', hasToggledState: true, isToggled: true));
+      handle.dispose();
+    });
+
+    testWidgets('accessibility is told a word of your own in the lit cell: it is the value', (
+      WidgetTester tester,
+    ) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      await pumpKk(
+        tester,
+        Hold<bool>(
+          initial: false,
+          builder: (BuildContext context, bool mi, ValueChanged<bool> set) => KkColumn(
+            shrinkWrap: true,
+            cross: KkCrossAlign.start,
+            children: <Widget>[
+              KkSwitch(value: mi, offLabel: 'km', onLabel: 'mi', label: 'units', onChanged: set),
+              // The words are not part of a name that replaces the label, and the lit one is still the value.
+              KkSwitch(value: true, offLabel: 'safe', onLabel: 'armed', semanticLabel: 'Master arm', onChanged: set),
+              const KkSwitch(value: false, offLabel: '切', onLabel: '入', label: 'bus b'),
+              // Only one word is custom. The other one is given by the state, like the words of a plain switch.
+              KkSwitch(value: false, offLabel: 'standby', label: 'pump', onChanged: set),
+              KkSwitch(value: true, offLabel: 'standby', label: 'pump', onChanged: set),
+              // The words of a plain switch, typed in small letters.
+              KkSwitch(value: true, offLabel: 'off', onLabel: 'on', label: 'aux power', onChanged: set),
+            ],
+          ),
+        ),
+      );
+      SemanticsNode node(int i) => tester.getSemantics(find.byType(KkSwitch).at(i));
+      expect(
+        node(0),
+        isSemantics(label: 'UNITS', value: 'KM', hasToggledState: true, isToggled: false, hasTapAction: true),
+      );
+      expect(node(1), isSemantics(label: 'Master arm', value: 'ARMED', hasToggledState: true, isToggled: true));
+      expect(node(2), isSemantics(label: 'BUS B', value: '切', hasToggledState: true, isToggled: false));
+      expect(node(3), isSemantics(label: 'PUMP', value: 'STANDBY', isToggled: false));
+      expect(node(4), isSemantics(label: 'PUMP', isToggled: true));
+      expect(node(4).value, isEmpty);
+      expect(node(5), isSemantics(label: 'AUX POWER', isToggled: true));
+      expect(node(5).value, isEmpty);
+
+      // The value follows the state.
+      await tester.tap(find.text('KM'));
+      await tester.pump();
+      expect(node(0), isSemantics(label: 'UNITS', value: 'MI', hasToggledState: true, isToggled: true));
       handle.dispose();
     });
   });

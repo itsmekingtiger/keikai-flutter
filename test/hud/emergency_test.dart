@@ -7,6 +7,59 @@ import '../support/harness.dart';
 dynamic _plate(WidgetTester tester) =>
     tester.widget<CustomPaint>(find.ancestor(of: find.text('緊急停止'), matching: find.byType(CustomPaint)).first).painter;
 
+/// Where the plate that carries the headline [cjk] is on the screen.
+Rect _plateRect(WidgetTester tester, [String cjk = '緊急停止']) =>
+    tester.getRect(find.ancestor(of: find.text(cjk), matching: find.byType(CustomPaint)).first);
+
+/// Whether [inner] lies within [outer], give or take a rounding error.
+bool _within(Rect inner, Rect outer) =>
+    inner.left >= outer.left - 0.01 &&
+    inner.top >= outer.top - 0.01 &&
+    inner.right <= outer.right + 0.01 &&
+    inner.bottom <= outer.bottom + 0.01;
+
+/// Raises a full-screen alarm with one action on a screen of [size] and returns the context of the page under it.
+/// The action closes the alarm with `ack`, which [onResult] is told.
+Future<void> _raise(
+  WidgetTester tester, {
+  required Size size,
+  double textScale = 1,
+  String cjk = '緊急停止',
+  String en = 'emergency stop',
+  ValueChanged<String?>? onResult,
+}) async {
+  tester.platformDispatcher.textScaleFactorTestValue = textScale;
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  late BuildContext page;
+  await pumpKk(
+    tester,
+    Builder(
+      builder: (BuildContext context) {
+        page = context;
+        return const KkText.en('page');
+      },
+    ),
+    size: size,
+  );
+  final Future<String?> closed = showKkEmergency<String>(
+    page,
+    code: 'E-4127 · SEC-04',
+    cjk: cjk,
+    en: en,
+    sub: '冷却水圧 低下 · 14:02:31Z',
+    actions: (BuildContext context) => <Widget>[
+      KkButton(
+        label: 'acknowledge',
+        style: KkEmergency.actionStyle(context),
+        onPressed: () => Navigator.of(context).pop('ack'),
+      ),
+    ],
+  );
+  if (onResult != null) unawaited(closed.then(onResult));
+  await tester.pump();
+  await tester.pump();
+}
+
 void main() {
   setUpAll(loadKkFonts);
 

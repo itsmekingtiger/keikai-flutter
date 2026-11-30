@@ -1,0 +1,3 @@
+Tell screen readers a custom word in KkSwitch's lit cell as its value
+
+With the track left out of the semantics a switch with words of its own, SAFE and ARMED or KM and MI, was announced only as off or on, and nothing said what that stands for. The word of the lit cell is now the value of the switch, with or without a semantic label, unless it is the plain OFF or ON that the state says already. The documentation also says that a switch without label and cjk needs a semanticLabel, because the cell words are no name.

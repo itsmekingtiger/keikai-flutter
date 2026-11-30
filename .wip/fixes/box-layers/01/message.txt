@@ -1,0 +1,3 @@
+Clip KkBox's child to the padding box, inside the border
+
+A KkBox with clip cut its child at the outer edge of the box, and the border is painted under the child, so content that overflowed painted over the box's own border: a widget frame in a grid cell too short for its content lost its bottom line. CSS overflow: hidden clips at the padding box, and the box now clips there as well; a box laid out thinner than its border shows nothing of its child. The child is no longer hit where the clip hides it, and describeApproximatePaintClip reports the same rectangle.

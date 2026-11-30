@@ -32,6 +32,10 @@ enum KkChipVariant {
 ///
 /// A filter chip's lamp is always there; turning the filter on fills it and
 /// tints the chip, so the chip never changes width.
+///
+/// A chip that is offered less width than it needs shortens its label, which
+/// then ends in an ellipsis, and cuts what does not fit before the label. The
+/// remove button of an input chip keeps its place at the end of the chip.
 class KkChip extends StatelessWidget {
   /// A chip of any [variant]. The named constructors are shorter.
   const KkChip({
@@ -172,6 +176,36 @@ class KkChip extends StatelessWidget {
       // A semantic label is read instead of the words of the chip, not with
       // them. The remove button is not one of the words.
       Widget word(Widget text) => semanticLabel == null ? text : ExcludeSemantics(child: text);
+      // What the chip says. Offered less room than it needs, the label gives
+      // way first and ends in an ellipsis. When the parts before it do not
+      // fit either, the row cuts them at its end.
+      final List<Widget> parts = <Widget>[
+        if (lead != null) KkIcon(lead, size: 16, color: c.signal),
+        if (isFilter)
+          KkBox(
+            width: 10,
+            height: 10,
+            decoration: KkDecoration(
+              fill: on ? c.signal : null,
+              edges: KkEdges.line(on ? c.signal : c.inkFaint, width: 1.5),
+            ),
+          ),
+        if (cjkWord != null && cjkWord.isNotEmpty) word(KkText.cjk(cjkWord, size: 13, color: ink, squeeze: 0.8)),
+        if (label.isNotEmpty)
+          KkFlexible(
+            child: word(
+              KkText.en(
+                label,
+                size: 13,
+                weight: FontWeight.w600,
+                spacing: 0.08,
+                color: ink,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+      ];
+      final Widget content = KkRow(shrinkWrap: true, gap: 6, clip: Clip.hardEdge, children: parts);
       return KkFocusRing(
         visible: s.focused,
         offset: 2,
@@ -183,40 +217,31 @@ class KkChip extends StatelessWidget {
             fill: fill,
             edges: KkEdges.line(edge, width: m.stroke1, dashed: variant == KkChipVariant.suggestion),
           ),
-          child: KkRow(
-            shrinkWrap: true,
-            gap: 6,
-            clip: Clip.hardEdge,
-            children: <Widget>[
-              if (lead != null) KkIcon(lead, size: 16, color: c.signal),
-              if (isFilter)
-                KkBox(
-                  width: 10,
-                  height: 10,
-                  decoration: KkDecoration(
-                    fill: on ? c.signal : null,
-                    edges: KkEdges.line(on ? c.signal : c.inkFaint, width: 1.5),
-                  ),
-                ),
-              if (cjkWord != null && cjkWord.isNotEmpty) word(KkText.cjk(cjkWord, size: 13, color: ink, squeeze: 0.8)),
-              // The label is the part that gives way when the chip is offered
-              // less room than it needs, so the remove button stays inside.
-              if (label.isNotEmpty)
-                KkFlexible(
-                  child: word(
-                    KkText.en(
-                      label,
-                      size: 13,
-                      weight: FontWeight.w600,
-                      spacing: 0.08,
-                      color: ink,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-              if (isInput) _ChipRemove(onPressed: enabled ? remove : null, label: removeLabel, colors: c, metrics: m),
-            ],
-          ),
+          child: isInput
+              // The remove button is no part of what gives way. Whatever is
+              // too long before it, a word as well as a label, the button
+              // keeps its place at the end of the chip, where it is painted
+              // and can be pressed. The gap before the button gives way
+              // after the words, so only a chip without room for the button
+              // itself cuts it.
+              ? KkRow(
+                  shrinkWrap: true,
+                  clip: Clip.hardEdge,
+                  children: <Widget>[
+                    if (parts.isNotEmpty)
+                      KkFlexible(
+                        child: KkRow(
+                          shrinkWrap: true,
+                          children: <Widget>[
+                            KkFlexible(child: content),
+                            const KkGap(6),
+                          ],
+                        ),
+                      ),
+                    _ChipRemove(onPressed: enabled ? remove : null, label: removeLabel, colors: c, metrics: m),
+                  ],
+                )
+              : content,
         ),
       );
     }

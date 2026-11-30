@@ -1,0 +1,3 @@
+Make KkLayers.expand fill each bounded axis on its own
+
+KkLayers.expand tightened the constraints of its unpositioned children only when both axes were bounded, so with a width and no limit to the height, or the other way round, it did nothing: a radar or a waterfall in a row of fixed height drew its plot at its natural height under an overlay that filled the body of its frame. Each bounded axis is now filled on its own and an unbounded one is left to the child. Constraints that are bounded on both axes or on neither are handled as before.

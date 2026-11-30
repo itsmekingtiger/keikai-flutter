@@ -128,10 +128,13 @@ class KkHexMatrix extends StatelessWidget {
 /// Left to themselves both go by geometry: boxes that overlap vertically are
 /// one row to them, taken from the left. Every row of a honeycomb reaches a
 /// quarter of a cell into the next one, so the cells of two rows would count
-/// as one row and be taken in zigzag, with whatever stands beside the matrix
-/// somewhere in between. Here the matrix is one group for the focus and one
-/// node for a screen reader, and inside it every cell says which place it
-/// has: see [_HexCellView].
+/// as one row and be taken in zigzag. What is not a cell would come in
+/// between: for the Tab key what stands beside the matrix, for a screen
+/// reader what lies over its box, such as a mark in the notch at the end of
+/// a row, and the cells on either side of that would be put in order on
+/// their own. Here the matrix is one group for the focus and one node for a
+/// screen reader, and inside it every cell says which place it has: see
+/// [_HexCellView].
 class _HexOrder extends StatefulWidget {
   const _HexOrder({required this.child});
 

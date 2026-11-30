@@ -1,3 +1,0 @@
-Clear the signal ground of a new KkDataLog line by its alpha alone
-
-The ground of a new line goes from signal-dim to the ground of the row, which for an ordinary row is clear. It was mixed channel by channel, so on the way the signal colour was scaled toward the black of the clear colour as well as faded: at the half-way step a quarter of the signal ground was painted instead of half. The two grounds are now mixed with kkMix, premultiplied as CSS animates colours, and match the browser at every step.

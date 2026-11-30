@@ -1,3 +1,0 @@
-Read the list of a KkDataLog again each time the log is built
-
-New lines were looked for between the list of the widget before and the list of the new one, and not at all when both were the same object. A log fed the usual way, one list that its owner adds to before it builds again, never saw a new line and never played a wipe. The log now keeps the lines it read last and compares the list with those on every build, and it builds its rows from them, so rows that scroll into view after the owner shortened the list no longer read past its end.
