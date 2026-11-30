@@ -49,8 +49,9 @@ class KkSegment<T> {
 /// to the shortcuts of the app.
 ///
 /// The control is as wide as its segments. Where it is offered less than
-/// that, the widest segments give way first and their labels end in an
-/// ellipsis, so that every segment stays in the frame and can be pressed. To
+/// that, the widest segments give way first, so that every segment stays in
+/// the frame and can be pressed. A segment that gives way keeps its lamp and
+/// its padding, and its label is cut at the end by as much as is missing. To
 /// keep the labels whole, put the control in a horizontal `KkScroll`.
 class KkSegmented<T> extends StatefulWidget {
   /// Exactly one segment is on.
@@ -332,11 +333,12 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
                   ),
                 if (cjk != null && cjk.isNotEmpty) KkText.cjk(cjk, size: 14, color: ink, squeeze: 0.8),
                 // The label is the part that gives way in a segment that is
-                // held to less than its own width.
+                // held to less than its own width. It is cut and not ended
+                // in an ellipsis: the labels are short, and a line that has
+                // no room for one glyph and the ellipsis is not painted at
+                // all, so "6H" would go blank for want of half a pixel.
                 if (label != null && label.isNotEmpty)
-                  KkFlexible(
-                    child: KkText.en(label, size: 13, spacing: 0.1, color: ink, overflow: TextOverflow.ellipsis),
-                  ),
+                  KkFlexible(child: KkText.en(label, size: 13, spacing: 0.1, color: ink)),
               ],
             ),
           ),

@@ -74,6 +74,24 @@ Future<Color Function(Offset at)> _shoot(WidgetTester tester) async {
   };
 }
 
+/// How many of the screen pixels that lie wholly in [rect] are not of the colour [ground]: what is painted there.
+int _inked(Color Function(Offset at) shot, Rect rect, Color ground) {
+  int count = 0;
+  for (int y = rect.top.ceil(); y < rect.bottom.floor(); y++) {
+    for (int x = rect.left.ceil(); x < rect.right.floor(); x++) {
+      if (shot(Offset(x + 0.5, y + 0.5)).toARGB32() != ground.toARGB32()) count++;
+    }
+  }
+  return count;
+}
+
+/// How much of the label [text] of a segment is on screen: the pixels inside its box that are not the bare ground
+/// of the segment, which is read 4px inside the segment's corner.
+int _labelInk(WidgetTester tester, Color Function(Offset at) shot, String text) {
+  final Rect segment = tester.getRect(find.ancestor(of: find.text(text), matching: find.byType(KkBox)).first);
+  return _inked(shot, tester.getRect(find.text(text)), shot(segment.topLeft + const Offset(4, 4)));
+}
+
 void _noop() {}
 
 void _noopBool(bool value) {}
@@ -359,12 +377,16 @@ void main() {
       final List<String> changes = <String>[];
       await pumpKk(
         tester,
-        KkBox(
-          width: 300,
-          alignment: Alignment.topLeft,
-          child: KkSegmented<String>(segments: modes, value: 'auto', onChanged: changes.add),
+        RepaintBoundary(
+          key: _shot,
+          child: KkBox(
+            width: 300,
+            alignment: Alignment.topLeft,
+            child: KkSegmented<String>(segments: modes, value: 'auto', onChanged: changes.add),
+          ),
         ),
       );
+      final Color Function(Offset at) shot = await _shoot(tester);
       final Rect frame = tester.getRect(find.byType(KkSegmented<String>));
       expect(frame.size, const Size(300, 32));
       // Each of the four needs more than a quarter of the 298px inside the outline, so each gets a quarter.
@@ -374,16 +396,20 @@ void main() {
         expect(segment.left, moreOrLessEquals(left, epsilon: 0.01), reason: label);
         expect(segment.width, moreOrLessEquals(74.5, epsilon: 0.01), reason: label);
         left = segment.right;
-        // The label is the part that gives way, 12px before the end of the segment as ever.
+        // The label is the part that gives way, 12px before the end of the segment as ever. It is cut there: the
+        // few pixels it has left show the start of its first letter.
         final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text(label));
-        expect(text.overflow, TextOverflow.ellipsis, reason: label);
         expect(text.size.width, lessThan(text.getMaxIntrinsicWidth(double.infinity)), reason: label);
         expect(segment.right - tester.getRect(find.text(label)).right, moreOrLessEquals(12, epsilon: 0.01));
+        expect(_labelInk(tester, shot, label), greaterThan(0), reason: '$label is cut, not left out');
       }
       expect(left, moreOrLessEquals(frame.right - 1, epsilon: 0.01), reason: 'the last one ends at the outline');
       // The lamp and the word before the label are whole.
       final Rect drill = tester.getRect(find.ancestor(of: find.text('DRILL'), matching: find.byType(KkBox)).first);
       expect(tester.getRect(find.text('訓練')).right, lessThan(tester.getRect(find.text('DRILL')).left));
+      for (final String word in <String>['自動', '平時', '警報', '訓練']) {
+        expect(_labelInk(tester, shot, word), greaterThan(40), reason: word);
+      }
       await tester.tapAt(drill.center);
       expect(changes, <String>['drill']);
       expect(tester.takeException(), isNull);
@@ -463,24 +489,68 @@ void main() {
       }
       await pumpKk(
         tester,
-        KkBox(
-          width: 122,
-          child: KkSegmented<String>(
-            segments: _ranges,
-            value: '6h',
-            expand: true,
-            lamp: false,
-            onChanged: (String v) {},
+        RepaintBoundary(
+          key: _shot,
+          child: KkBox(
+            width: 122,
+            child: KkSegmented<String>(
+              segments: _ranges,
+              value: '6h',
+              expand: true,
+              lamp: false,
+              onChanged: (String v) {},
+            ),
           ),
         ),
       );
+      final Color Function(Offset at) shot = await _shoot(tester);
       for (final String label in <String>['1H', '6H', '24H', '7D']) {
         expect(_boxAround(tester, label).size.width, 30, reason: label);
+        // 30px less the 22px of padding leave 8px for a label. None of the four fits: each is cut after 8px, and
+        // what is left of it is painted.
+        final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text(label));
+        expect(text.size.width, moreOrLessEquals(8, epsilon: 0.01), reason: label);
+        expect(text.getMaxIntrinsicWidth(double.infinity), greaterThan(8), reason: label);
+        expect(_labelInk(tester, shot, label), greaterThan(0), reason: '$label is cut, not left out');
       }
-      // 30px less the 22px of padding leave 8px for a label: '24H' does not fit and ends in an ellipsis.
-      final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text('24H'));
-      expect(text.size.width, moreOrLessEquals(8, epsilon: 0.01));
-      expect(text.didExceedMaxLines, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked('a label that is held short is cut at its end, never left out', (WidgetTester tester) async {
+      // The range control of the design: two glyphs a label, each narrower than one glyph and an ellipsis.
+      const List<String> labels = <String>['1H', '6H', '24H', '7D'];
+      Widget build(double? width) => RepaintBoundary(
+        key: _shot,
+        child: KkBox(
+          width: width,
+          alignment: Alignment.topLeft,
+          child: KkSegmented<String>(segments: _ranges, value: '1h', onChanged: (String v) {}),
+        ),
+      );
+      await pumpKk(tester, build(null));
+      final double needed = tester.getSize(find.byType(KkSegmented<String>)).width;
+      Color Function(Offset at) shot = await _shoot(tester);
+      final Map<String, int> whole = <String, int>{
+        for (final String label in labels) label: _labelInk(tester, shot, label),
+      };
+      final Map<String, double> own = <String, double>{
+        for (final String label in labels) label: tester.getSize(find.text(label)).width,
+      };
+
+      // Short by a fraction of a pixel, by a few pixels, and by more than a tenth of its width.
+      for (final double short in <double>[0.4, 3, 7, 10, 25]) {
+        await pumpKk(tester, build(needed - short));
+        shot = await _shoot(tester);
+        expect(tester.getSize(find.byType(KkSegmented<String>)).width, moreOrLessEquals(needed - short, epsilon: 0.01));
+        for (final String label in labels) {
+          final String reason = '$label, ${short}px short';
+          final double width = tester.getSize(find.text(label)).width;
+          final int ink = _labelInk(tester, shot, label);
+          expect(ink, greaterThan(0), reason: reason);
+          // What it loses is what it is short by: a label that keeps nine tenths of its width keeps most of its ink.
+          if (width >= own[label]! * 0.9) expect(ink, greaterThan(whole[label]! * 0.6), reason: reason);
+        }
+      }
       expect(tester.takeException(), isNull);
     });
 
