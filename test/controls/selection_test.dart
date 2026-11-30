@@ -956,6 +956,9 @@ void main() {
       expect(tester.getRect(find.byType(KkChip)).right - button.right, 5);
       await tester.tap(remove, warnIfMissed: false);
       expect(removed, 1);
+      // A chip with nothing to say is the button in its padding, with no gap before it.
+      await pumpKk(tester, KkChip.input(label: '', onRemove: () {}));
+      expect(tester.getSize(find.byType(KkChip)), const Size(38, 28));
     });
 
     testWidgets('input: the remove button is reachable by keyboard', (WidgetTester tester) async {
@@ -999,6 +1002,69 @@ void main() {
       expect(tester.getRect(find.text('宛先')).left - chip.left, 13);
       await tester.tapAt(button.center);
       expect(removed, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked('input: a cjk word too long for the space is cut and the remove button stays in the chip', (
+      WidgetTester tester,
+    ) async {
+      // A value the user entered may come as the word alone, and as long as it likes.
+      const String word = '非常用ディーゼル発電機二号系統冷却水ポンプ';
+      int removed = 0;
+      Widget build(double? width, String label) => RepaintBoundary(
+        key: _shot,
+        child: KkBox(
+          width: width,
+          alignment: Alignment.topLeft,
+          child: KkWrap(
+            gap: 8,
+            children: <Widget>[KkChip.input(label: label, cjk: word, onRemove: () => removed++)],
+          ),
+        ),
+      );
+      await pumpKk(tester, build(null, ''));
+      final double needed = tester.getSize(find.byType(KkChip)).width;
+      expect(needed, greaterThan(250));
+
+      // Far too little room, room for the word but not for the button after it, and a label behind the word.
+      for (final (double width, String label) in <(double, String)>[
+        (200, ''),
+        (120, ''),
+        (needed - 12, ''),
+        (200, 'pump 2'),
+      ]) {
+        final String reason = '$width wide, label "$label"';
+        await pumpKk(tester, build(width, label));
+        final Rect chip = tester.getRect(find.byType(KkChip));
+        expect(chip.width, width, reason: reason);
+        final Finder remove = find.ancestor(of: find.byType(KkIcon), matching: find.byType(KkBox)).first;
+        final Rect button = tester.getRect(remove);
+        expect(tester.getSize(remove), const Size(20, 20), reason: reason);
+        expect(chip.right - button.right, moreOrLessEquals(5, epsilon: 0.01), reason: reason);
+        // The word starts where it always does. It is cut 6px before the button: the gap between them is bare,
+        // and so is the padding behind the button.
+        expect(tester.getRect(find.text(word)).left - chip.left, 13, reason: reason);
+        final Color Function(Offset at) shot = await _shoot(tester);
+        final Rect inside = chip.deflate(1);
+        expect(
+          _inked(shot, Rect.fromLTRB(button.left - 6, inside.top, button.left, inside.bottom), c.bg100),
+          0,
+          reason: reason,
+        );
+        expect(
+          _inked(shot, Rect.fromLTRB(button.right, inside.top, inside.right, inside.bottom), c.bg100),
+          0,
+          reason: reason,
+        );
+        expect(
+          _inked(shot, Rect.fromLTRB(button.left - 30, inside.top, button.left - 6, inside.bottom), c.bg100),
+          greaterThan(20),
+          reason: '$reason: the word runs up to the cut',
+        );
+        removed = 0;
+        await tester.tapAt(button.center);
+        expect(removed, 1, reason: reason);
+      }
       expect(tester.takeException(), isNull);
     });
 
