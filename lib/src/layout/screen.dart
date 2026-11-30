@@ -375,6 +375,14 @@ class RenderKkScreen extends RenderBox
       if (place && child != null) (child.parentData! as KkScreenParentData).offset = Offset(x, y);
     }
 
+    // Lays a region that came out shorter than [height] out again, as wide as
+    // it is and at least that tall. No upper limit goes with it: a region
+    // held to an exact size would be a relayout boundary, and the screen
+    // would not be laid out again when the region's content grows later.
+    Size stretch(RenderBox? child, Size s, double height) => child == null || s.height >= height
+        ? s
+        : lay(child, BoxConstraints(minWidth: s.width, maxWidth: s.width, minHeight: height));
+
     final double width = _widthFor(c);
     final bool bounded = c.hasBoundedHeight;
     final double height = bounded ? c.maxHeight : double.infinity;
@@ -412,16 +420,9 @@ class RenderKkScreen extends RenderBox
           final double bodyW = math.max(0, width - navS.width - sideS.width);
           final Size bodyS = lay(body, BoxConstraints(minWidth: bodyW, maxWidth: bodyW));
           middle = math.max(bodyS.height, math.max(navS.height, sideS.height));
-          if (navS.height != middle) {
-            navS = lay(nav, BoxConstraints(minWidth: navS.width, maxWidth: navS.width, minHeight: middle, maxHeight: middle));
-          }
-          if (sideS.height != middle) {
-            sideS = lay(
-              side,
-              BoxConstraints(minWidth: sideS.width, maxWidth: sideS.width, minHeight: middle, maxHeight: middle),
-            );
-          }
-          if (bodyS.height != middle) lay(body, BoxConstraints.tightFor(width: bodyW, height: middle));
+          navS = stretch(nav, navS, middle);
+          sideS = stretch(side, sideS, middle);
+          stretch(body, bodyS, middle);
           put(nav, 0, hc);
           put(body, navS.width, hc);
           put(side, width - sideS.width, hc);
@@ -441,9 +442,7 @@ class RenderKkScreen extends RenderBox
           final Size bodyS = lay(body, BoxConstraints(minWidth: rightW, maxWidth: rightW));
           final Size sideS = lay(side, BoxConstraints(minWidth: rightW, maxWidth: rightW));
           middle = math.max(navS.height, bodyS.height + sideS.height);
-          if (navS.height != middle) {
-            navS = lay(nav, BoxConstraints(minWidth: navS.width, maxWidth: navS.width, minHeight: middle, maxHeight: middle));
-          }
+          navS = stretch(nav, navS, middle);
           put(nav, 0, hc);
           put(body, navS.width, hc);
           put(side, navS.width, hc + middle - sideS.height);

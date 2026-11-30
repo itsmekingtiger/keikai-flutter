@@ -342,6 +342,87 @@ void main() {
       expect(tester.getSize(find.byType(KkScreen)).height, 48 + 332 + 32);
     });
 
+    testChecked('without a height limit the screen grows with a region that had been stretched', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<double> height = ValueNotifier<double>(100);
+      addTearDown(height.dispose);
+      // A box that is as tall as [height] says.
+      Widget growing(String id, double? width) => ValueListenableBuilder<double>(
+        valueListenable: height,
+        builder: (BuildContext context, double value, Widget? child) => box(id, width, value),
+      );
+      // The regions that are not the tallest are stretched to the one that is.
+      // [id] starts as one of those and then outgrows the others.
+      Future<void> check(String id, Size size, {Widget? nav, Widget? side, required Widget body}) async {
+        height.value = 100;
+        await pumpRaw(
+          tester,
+          SingleChildScrollView(
+            child: KkScreen(
+              padding: EdgeInsets.zero,
+              commandBar: box('cmd', null, 48),
+              nav: nav,
+              body: body,
+              side: side,
+              footer: box('foot', null, 32),
+            ),
+          ),
+          size: size,
+          loose: false,
+        );
+        expect(tester.getSize(find.byType(KkScreen)).height, 48 + 500 + 32, reason: '$id at $size');
+        expect(rectOf(tester, id).height, 500, reason: '$id at $size');
+        height.value = 800;
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: '$id at $size');
+        expect(rectOf(tester, id).height, 800, reason: '$id at $size');
+        expect(tester.getSize(find.byType(KkScreen)).height, 48 + 800 + 32, reason: '$id at $size');
+        expect(rectOf(tester, 'foot').bottom, 48 + 800 + 32, reason: '$id at $size');
+      }
+
+      const Size expanded = Size(1000, 600);
+      await check('body', expanded, nav: box('nav', 72, 500), body: growing('body', null));
+      await check('nav', expanded, nav: growing('nav', 72), body: box('body', null, 500));
+      await check('side', expanded, side: growing('side', 200), body: box('body', null, 500));
+      // 600 to 839: only the nav is stretched, to the body.
+      await check('nav', const Size(700, 600), nav: growing('nav', 72), body: box('body', null, 500));
+    });
+
+    testChecked('nav and side stay where they are in the tree while a screen without a height limit is laid out', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<double> height = ValueNotifier<double>(300);
+      addTearDown(height.dispose);
+      final List<String> log = <String>[];
+      for (final Size size in const <Size>[Size(1000, 600), Size(700, 600)]) {
+        await pumpRaw(
+          tester,
+          SingleChildScrollView(
+            child: KkScreen(
+              nav: _Witness(id: 'nav', log: log),
+              side: _Witness(id: 'side', log: log),
+              body: ValueListenableBuilder<double>(
+                valueListenable: height,
+                builder: (BuildContext context, double value, Widget? child) => box('body', null, value),
+              ),
+            ),
+          ),
+          size: size,
+          loose: false,
+        );
+        log.clear();
+        // Every frame lays the screen out again, with the nav and the side
+        // stretched to the body.
+        for (int i = 0; i < 3; i++) {
+          height.value += 10;
+          await tester.pump();
+        }
+        expect(tester.takeException(), isNull, reason: '$size');
+        expect(log, isEmpty, reason: '$size');
+      }
+    });
+
     testChecked('safeArea keeps clear of system intrusions and the keyboard', (WidgetTester tester) async {
       Widget build({required bool safeArea}) => MediaQuery(
         data: const MediaQueryData(
@@ -571,6 +652,38 @@ class _Region extends ParentDataWidget<KkScreenParentData> {
 
   @override
   Type get debugTypicalAncestorWidgetClass => _RawScreen;
+}
+
+/// A 100 by 40 box that writes to [log] when it is built, taken out of the
+/// tree or put back into it.
+class _Witness extends StatefulWidget {
+  const _Witness({required this.id, required this.log});
+
+  final String id;
+  final List<String> log;
+
+  @override
+  State<_Witness> createState() => _WitnessState();
+}
+
+class _WitnessState extends State<_Witness> {
+  @override
+  void deactivate() {
+    widget.log.add('${widget.id} deactivate');
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    widget.log.add('${widget.id} activate');
+    super.activate();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    widget.log.add('${widget.id} build');
+    return const SizedBox(width: 100, height: 40);
+  }
 }
 
 class _Counter extends StatefulWidget {
