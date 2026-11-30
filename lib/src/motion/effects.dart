@@ -448,17 +448,27 @@ class RenderKkGlitch extends RenderProxyBox {
     final double g = (p * 7 / 5).clamp(0.0, 1.0);
     final double dx = kkKeyframes(g, _stops, _shift, steps: 5);
     final double skew = kkKeyframes(g, _skewStops, _skew, steps: 5) * math.pi / 180;
-    Rect clip = Offset.zero & size;
+    // The slice that is cut out of the child. Outside the two slices nothing
+    // is clipped (clip-path: none), so a glow or a bracket that the child
+    // paints beyond its box stays in sight.
+    final Rect? clip;
     if (g >= 0.3 && g < 0.5) {
       clip = Rect.fromLTRB(0, size.height * 0.12, size.width, size.height * (1 - 0.52));
     } else if (g >= 0.5 && g < 0.7) {
       clip = Rect.fromLTRB(0, size.height * 0.58, size.width, size.height * (1 - 0.09));
+    } else {
+      clip = null;
     }
     final Matrix4 m = Matrix4.identity()
       ..setEntry(0, 1, math.tan(skew))
       ..setEntry(0, 3, dx);
     _transformLayer.layer = context.pushTransform(needsCompositing, offset, m, (PaintingContext c, Offset o) {
-      _clipLayer.layer = c.pushClipRect(needsCompositing, o, clip, super.paint, oldLayer: _clipLayer.layer);
+      if (clip == null) {
+        _clipLayer.layer = null;
+        super.paint(c, o);
+      } else {
+        _clipLayer.layer = c.pushClipRect(needsCompositing, o, clip, super.paint, oldLayer: _clipLayer.layer);
+      }
     }, oldLayer: _transformLayer.layer);
 
     final Color? flash = _flashColor;

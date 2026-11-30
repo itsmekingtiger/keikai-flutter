@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
 
@@ -44,6 +46,42 @@ class _CappedCanvas implements Canvas {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+const Key _shot = ValueKey<String>('shot');
+
+/// Reads what the repaint boundary with the key [_shot] painted: the result gives the colour at a point of it.
+Future<Color Function(Offset at)> _shoot(WidgetTester tester) async {
+  final RenderRepaintBoundary boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(_shot));
+  late ByteData bytes;
+  late int width;
+  await tester.runAsync(() async {
+    final ui.Image image = await boundary.toImage();
+    width = image.width;
+    bytes = (await image.toByteData())!;
+    image.dispose();
+  });
+  return (Offset at) {
+    // Bytes are red, green, blue, alpha.
+    final int i = (at.dy.floor() * width + at.dx.floor()) * 4;
+    return Color.fromARGB(bytes.getUint8(i + 3), bytes.getUint8(i), bytes.getUint8(i + 1), bytes.getUint8(i + 2));
+  };
+}
+
+/// What the innermost [KkGlitch] does to its child in the frame on screen: the matrix it paints it through and the
+/// rectangle it clips it to, each null when there is none.
+({Float64List? transform, Rect? clip}) _glitchFrame(WidgetTester tester) {
+  final TestRecordingCanvas canvas = TestRecordingCanvas();
+  tester
+      .renderObject<RenderKkGlitch>(find.byType(KkGlitch).last)
+      .paint(TestRecordingPaintingContext(canvas), Offset.zero);
+  Float64List? transform;
+  Rect? clip;
+  for (final RecordedInvocation call in canvas.invocations) {
+    if (call.invocation.memberName == #transform) transform = call.invocation.positionalArguments.first as Float64List;
+    if (call.invocation.memberName == #clipRect) clip = call.invocation.positionalArguments.first as Rect;
+  }
+  return (transform: transform, clip: clip);
 }
 
 /// A child with a State, which writes down when that State is made and when it is thrown away.
@@ -243,5 +281,79 @@ void main() {
       expect(texture().foregroundPainter, isNull);
       expect(tester.binding.hasScheduledFrame, isFalse, reason: 'everything is off again');
     });
+  });
+
+  group('KkGlitch', () {
+    testChecked('clips its child only while a slice is cut out of it', (WidgetTester tester) async {
+      Widget build(Object trigger) =>
+          KkGlitch(trigger: trigger, flash: false, child: const SizedBox(width: 200, height: 100));
+      await pumpKk(tester, build(0), motion: true);
+      expect(_glitchFrame(tester).clip, isNull, reason: 'at rest');
+      await tester.pumpWidget(kkHarness(build(1), motion: true));
+      int now = 0;
+      Future<Rect?> clipAt(int ms) async {
+        await tester.pump(_ms(ms - now));
+        now = ms;
+        return _glitchFrame(tester).clip;
+      }
+
+      // kk-glitch: clip-path is none up to the first slice, and none again from the last one to the end.
+      for (final int ms in <int>[10, 60, 110]) {
+        expect(await clipAt(ms), isNull, reason: '${ms}ms, before the first slice');
+      }
+      expect(
+        await clipAt(170),
+        rectMoreOrLessEquals(const Rect.fromLTRB(0, 12, 200, 48)),
+        reason: 'inset(12% 0 52% 0)',
+      );
+      expect(await clipAt(320), rectMoreOrLessEquals(const Rect.fromLTRB(0, 58, 200, 91)), reason: 'inset(58% 0 9% 0)');
+      for (final int ms in <int>[370, 450, 510, 600, 690, 710]) {
+        expect(await clipAt(ms), isNull, reason: '${ms}ms, after the last slice');
+      }
+    });
+
+    // The glitch has two ways to paint: straight onto the canvas, and through layers once the child has one.
+    for (final bool composited in <bool>[false, true]) {
+      final String child = composited ? 'a child with a layer of its own' : 'its child';
+      testChecked('leaves what $child paints outside its box in sight', (WidgetTester tester) async {
+        // A black box of 40 at (30, 30) with the alert glow: a ring of one pixel around it and a halo beyond.
+        final Widget lamp = KkBox(
+          width: 40,
+          height: 40,
+          decoration: KkDecoration(fill: const Color(0xFF000000), glow: KkColors.standby.glowAlert),
+        );
+        Widget build(Object trigger) => RepaintBoundary(
+          key: _shot,
+          child: KkBox(
+            width: 100,
+            height: 100,
+            fill: const Color(0xFF000000),
+            alignment: Alignment.center,
+            child: KkGlitch(
+              trigger: trigger,
+              flash: false,
+              child: composited ? RepaintBoundary(child: lamp) : lamp,
+            ),
+          ),
+        );
+        const Offset ring = Offset(29, 50);
+        const Offset halo = Offset(26, 50);
+        await pumpKk(tester, build(0), motion: true);
+        await tester.pump(_ms(600));
+        final Color Function(Offset at) rest = await _shoot(tester);
+        expect(rest(ring), KkColors.standby.alert);
+        expect(rest(halo), isNot(const Color(0xFF000000)));
+        await tester.pumpWidget(kkHarness(build(1), motion: true));
+        // After 0.5s the child is back in place and whole: only the flash has 0.2s left to run.
+        int now = 0;
+        for (final int ms in <int>[510, 600, 690]) {
+          await tester.pump(_ms(ms - now));
+          now = ms;
+          final Color Function(Offset at) during = await _shoot(tester);
+          expect(during(ring), rest(ring), reason: 'the ring at ${ms}ms');
+          expect(during(halo), rest(halo), reason: 'the halo at ${ms}ms');
+        }
+      });
+    }
   });
 }
