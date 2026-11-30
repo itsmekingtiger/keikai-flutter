@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
 
+import '../support/harness.dart';
 import 'layout_util.dart';
 
 /// A screen with every region, each a keyed box of a known size.
@@ -165,6 +166,139 @@ void main() {
       expect(rectOf(tester, 'nav').top, 48 - 100);
       await _pump(tester, _screen(), const Size(1000, 600));
       expect(rectOf(tester, 'nav').height, 520);
+    });
+  });
+
+  group('nav and side that deal with their own height', () {
+    setUpAll(loadKkFonts);
+
+    // A sheet with [content] px of content and one action in its foot row.
+    KkSheet sheet(double content) => KkSheet(
+      cjk: '詳細',
+      en: 'detail',
+      actions: <Widget>[KkButton(key: const ValueKey<String>('ok'), label: 'ok', onPressed: () {})],
+      child: box('content', null, content),
+    );
+
+    Widget withSheet(double content) => KkScreen(
+      commandBar: box('cmd', null, 48),
+      footer: box('foot', null, 32),
+      body: box('body', null, 100),
+      side: sheet(content),
+      scrollSide: false,
+    );
+
+    testChecked('scrollSide off: a sheet beside the body keeps head and foot in place and scrolls its body', (
+      WidgetTester tester,
+    ) async {
+      for (final double content in <double>[100, 2000]) {
+        await pumpKk(tester, withSheet(content), size: const Size(1200, 700), alignment: null);
+        expect(tester.takeException(), isNull, reason: '$content');
+        // The sheet is exactly the region; its foot row ends 12px above the edge.
+        expect(tester.getRect(find.byType(KkSheet)), const Rect.fromLTRB(800, 48, 1200, 668), reason: '$content');
+        expect(rectOf(tester, 'ok').bottom, 668 - 12, reason: '$content');
+      }
+      // The tall content scrolls inside the sheet; nothing around the sheet does.
+      final Finder inside = find.descendant(of: find.byType(KkSheet), matching: find.byType(Scrollable));
+      final ScrollableState scrollable = tester.state<ScrollableState>(inside);
+      expect(scrollable.position.maxScrollExtent, greaterThan(1000));
+      expect(find.ancestor(of: find.byType(KkSheet), matching: find.byType(Scrollable)), findsNothing);
+      final double title = tester.getTopLeft(find.text('詳細')).dy;
+      scrollable.position.jumpTo(300);
+      await tester.pump();
+      expect(rectOf(tester, 'content').top, lessThan(48));
+      expect(tester.getTopLeft(find.text('詳細')).dy, title);
+      expect(rectOf(tester, 'ok').bottom, 668 - 12);
+    });
+
+    testChecked('scrollSide off, under the body: a sheet takes its own height, up to all there is', (
+      WidgetTester tester,
+    ) async {
+      for (final double width in <double>[700, 400]) {
+        // 44 of head, the content in 16 of padding, 61 of foot row.
+        await pumpKk(tester, withSheet(100), size: Size(width, 700), alignment: null);
+        expect(tester.takeException(), isNull, reason: '$width');
+        expect(tester.getRect(find.byType(KkSheet)), Rect.fromLTRB(0, 668 - 237, width, 668), reason: '$width');
+        expect(rectOf(tester, 'ok').bottom, 668 - 12, reason: '$width');
+        // Too much for the space: the sheet stops at the command bar, the foot
+        // row stays and the body scrolls.
+        await pumpKk(tester, withSheet(2000), size: Size(width, 700), alignment: null);
+        expect(tester.takeException(), isNull, reason: '$width');
+        expect(tester.getRect(find.byType(KkSheet)), Rect.fromLTRB(0, 48, width, 668), reason: '$width');
+        expect(rectOf(tester, 'ok').bottom, 668 - 12, reason: '$width');
+      }
+    });
+
+    testChecked('scrollSide off: a list that builds its rows as they come into view has the height it needs', (
+      WidgetTester tester,
+    ) async {
+      await _pump(
+        tester,
+        KkScreen(
+          commandBar: box('cmd', null, 48),
+          body: box('body', null, 100),
+          side: KkBox(
+            width: 300,
+            child: KkListView(
+              itemCount: 500,
+              itemBuilder: (BuildContext context, int index) => box('row $index', null, 40),
+            ),
+          ),
+          scrollSide: false,
+        ),
+        const Size(1000, 600),
+      );
+      expect(tester.takeException(), isNull);
+      expect(tester.getRect(find.byType(KkListView)), const Rect.fromLTRB(700, 48, 1000, 600));
+      expect(byId('row 0'), findsOneWidget);
+      expect(byId('row 499'), findsNothing);
+    });
+
+    testChecked('scrollNav off: the nav is given exactly the height of its region', (WidgetTester tester) async {
+      Widget screen({required bool scrollNav}) => KkScreen(
+        commandBar: box('cmd', null, 48),
+        footer: box('foot', null, 32),
+        nav: KkBox(
+          width: 72,
+          child: KkColumn(children: <Widget>[box('top', null, 56), const KkSpacer(), box('bottom', null, 56)]),
+        ),
+        body: box('body', null, 100),
+        scrollNav: scrollNav,
+      );
+      // 840 and wider, and 600 to 839: the spacer has the height to push with.
+      for (final double width in <double>[1000, 700]) {
+        await _pump(tester, screen(scrollNav: false), Size(width, 600));
+        expect(tester.takeException(), isNull, reason: '$width');
+        expect(rectOf(tester, 'top'), const Rect.fromLTWH(0, 48, 72, 56), reason: '$width');
+        expect(rectOf(tester, 'bottom'), const Rect.fromLTWH(0, 568 - 56, 72, 56), reason: '$width');
+        expect(find.ancestor(of: byId('top'), matching: find.byType(KkScroll)), findsNothing, reason: '$width');
+      }
+      // Left on, the nav scrolls and so has no height to share out.
+      await _pump(tester, screen(scrollNav: true), const Size(1000, 600));
+      expect(find.ancestor(of: byId('top'), matching: find.byType(KkScroll)), findsOneWidget);
+      expect(rectOf(tester, 'bottom').top, 48 + 56);
+    });
+
+    testChecked('turning the scrolling of nav and side on and off keeps their state', (WidgetTester tester) async {
+      Widget build({required bool scroll}) => KkScreen(
+        nav: const _Counter(id: 'nav'),
+        side: const _Counter(id: 'side'),
+        body: box('body', null, 100),
+        scrollNav: scroll,
+        scrollSide: scroll,
+      );
+      for (final Size size in const <Size>[Size(1000, 600), Size(700, 600)]) {
+        await _pump(tester, build(scroll: true), size);
+        expect(find.byType(KkScroll), findsNWidgets(3), reason: '$size');
+        await tester.tap(byId('nav'));
+        await tester.tap(byId('side'));
+        await tester.pump();
+        final String count = size.width == 1000 ? '1' : '2';
+        await _pump(tester, build(scroll: false), size);
+        expect(find.byType(KkScroll), findsOneWidget, reason: '$size');
+        expect(find.text('nav $count'), findsOneWidget, reason: '$size');
+        expect(find.text('side $count'), findsOneWidget, reason: '$size');
+      }
     });
   });
 

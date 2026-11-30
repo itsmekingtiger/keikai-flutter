@@ -89,7 +89,9 @@ class KkScreenScope extends InheritedWidget {
 ///
 /// The body is padded by the grid margin for the width (8 compact, 16, 32 on
 /// a wall display) and scrolls. Nav and side scroll when they are taller than
-/// the space they get. The ground is the screen colour with the 24px grid.
+/// the space they get; content that deals with its height itself goes with
+/// [scrollNav] or [scrollSide] turned off. The ground is the screen colour
+/// with the 24px grid.
 ///
 /// Descendants read the arrangement with [KkScreenScope].
 class KkScreen extends StatefulWidget {
@@ -102,6 +104,8 @@ class KkScreen extends StatefulWidget {
     this.footer,
     this.padding,
     this.scrollBody = true,
+    this.scrollNav = true,
+    this.scrollSide = true,
     this.bodyController,
     this.backdrop = KkBackdropKind.grid,
     this.safeArea = true,
@@ -119,6 +123,7 @@ class KkScreen extends StatefulWidget {
   final Widget body;
 
   /// A region beside the body (a sheet, an inspector). It takes its own width.
+  /// A `KkSheet` goes with [scrollSide] turned off.
   final Widget? side;
 
   /// The bar across the bottom.
@@ -130,6 +135,21 @@ class KkScreen extends StatefulWidget {
   /// Let the body scroll vertically. Turn it off for a body that fills the
   /// height by itself (a map, a diagram, its own scroll view).
   final bool scrollBody;
+
+  /// Let the nav scroll when it is taller than its region; a shorter one is
+  /// stretched to fill it. Turn it off for a nav that deals with the height
+  /// itself (a column with a spacer, its own scroll view): it is then given
+  /// exactly the height of the region. Below 600px the nav is a bar of its own
+  /// height either way.
+  final bool scrollNav;
+
+  /// Let the side region scroll when its content is taller. Turn it off for
+  /// content that deals with the height itself: a `KkSheet` then keeps its
+  /// head and foot in place and scrolls its body, and a list that builds its
+  /// rows as they come into view gets the height it needs for that. Beside the
+  /// body (840px and wider) such content is given exactly the height of the
+  /// region; under the body it takes its own height, up to all there is.
+  final bool scrollSide;
 
   /// Controls the body's scroll position (with [scrollBody]).
   final ScrollController? bodyController;
@@ -194,15 +214,19 @@ class _KkScreenState extends State<KkScreen> {
                     _KkScreenRegion(
                       key: const ValueKey<KkScreenSlot>(KkScreenSlot.side),
                       slot: KkScreenSlot.side,
-                      child: mode == KkScreenMode.expanded
-                          ? _KkFillScroll(child: sideRegion)
-                          : (bounded ? KkScroll(child: sideRegion) : sideRegion),
+                      child: !widget.scrollSide
+                          ? sideRegion
+                          : (mode == KkScreenMode.expanded
+                                ? _KkFillScroll(child: sideRegion)
+                                : (bounded ? KkScroll(child: sideRegion) : sideRegion)),
                     ),
                   if (navigation != null)
                     _KkScreenRegion(
                       key: const ValueKey<KkScreenSlot>(KkScreenSlot.nav),
                       slot: KkScreenSlot.nav,
-                      child: mode == KkScreenMode.compact ? navigation : _KkFillScroll(child: navigation),
+                      child: mode == KkScreenMode.compact || !widget.scrollNav
+                          ? navigation
+                          : _KkFillScroll(child: navigation),
                     ),
                   if (foot != null)
                     _KkScreenRegion(
