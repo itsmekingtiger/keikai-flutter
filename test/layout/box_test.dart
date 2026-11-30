@@ -30,14 +30,25 @@ class _Shot {
   String row(int y) => <String>[for (int x = 0; x < width; x++) _mark(x, y)].join();
 
   String column(int x) => <String>[for (int y = 0; y < height; y++) _mark(x, y)].join();
+
+  /// The red, green, blue and alpha of one pixel, 0 to 255 each. A pixel that
+  /// two colours share holds a blend of them, which no mark stands for.
+  List<int> pixel(int x, int y) => <int>[for (int i = 0; i < 4; i++) _bytes.getUint8((y * width + x) * 4 + i)];
+
+  /// The pixels of the middle row, left to right.
+  List<List<int>> get middleRow => <List<int>>[for (int x = 0; x < width; x++) pixel(x, height ~/ 2)];
+
+  /// The pixels of the middle column, top to bottom.
+  List<List<int>> get middleColumn => <List<int>>[for (int y = 0; y < height; y++) pixel(width ~/ 2, y)];
 }
 
-/// What the repaint boundary [id] painted, at one pixel for a logical pixel.
-Future<_Shot> _shoot(WidgetTester tester, String id) async {
+/// What the repaint boundary [id] painted, at [pixelRatio] pixels for a
+/// logical pixel.
+Future<_Shot> _shoot(WidgetTester tester, String id, {double pixelRatio = 1}) async {
   final RenderRepaintBoundary boundary = tester.renderObject<RenderRepaintBoundary>(byId(id));
   late _Shot shot;
   await tester.runAsync(() async {
-    final ui.Image image = await boundary.toImage();
+    final ui.Image image = await boundary.toImage(pixelRatio: pixelRatio);
     shot = _Shot((await image.toByteData())!, image.width, image.height);
     image.dispose();
   });
@@ -615,6 +626,98 @@ void main() {
       expect(shot.column(20), 'G' * 20);
       final RenderKkBox r = tester.renderObject<RenderKkBox>(byId('box'));
       expect(r.describeApproximatePaintClip(r.child!), isNull);
+    });
+
+    testChecked('between two pixels the clip is alike on opposite sides and takes no pixel from a child that fits', (
+      WidgetTester tester,
+    ) async {
+      // A box of 40 by 20 with a border of 1, moved [at] into the picture. Its
+      // sides fall between two pixels on a half and on a quarter pixel, and on
+      // a whole one where a logical pixel is one and a half pixels.
+      Future<_Shot> shot(double at, double pixelRatio, {required bool clip, required Widget child}) async {
+        await pumpRaw(
+          tester,
+          RepaintBoundary(
+            key: const ValueKey<String>('shot'),
+            child: Padding(
+              padding: EdgeInsets.all(at),
+              child: KkBox(
+                width: 40,
+                height: 20,
+                clip: clip,
+                decoration: KkDecoration(fill: _blue, edges: KkEdges.line(_red)),
+                child: child,
+              ),
+            ),
+          ),
+        );
+        return _shoot(tester, 'shot', pixelRatio: pixelRatio);
+      }
+
+      // The child paints into the picture of the box, or into a layer of its
+      // own that the clip is then a layer around.
+      for (final (double at, double pixelRatio, bool mirrored, bool layer) in <(double, double, bool, bool)>[
+        (10.5, 1, true, false),
+        (10.5, 1, true, true),
+        (10, 1.5, true, false),
+        (10, 1.5, true, true),
+        (10.25, 1, false, false),
+      ]) {
+        const Widget green = ColoredBox(color: _green);
+        final Widget ink = layer ? const RepaintBoundary(child: green) : green;
+        // The child that fills the padding box and nothing else, not clipped:
+        // this is what the room inside the border looks like when it is full.
+        final _Shot full = await shot(at, pixelRatio, clip: false, child: ink);
+        final _Shot spilled = await shot(at, pixelRatio, clip: true, child: _spill(ink));
+        final _Shot fitted = await shot(at, pixelRatio, clip: true, child: ink);
+
+        void check(String line, List<List<int>> want, List<List<int>> cut, List<List<int>> kept) {
+          final String where = 'at $at, pixel ratio $pixelRatio, layer: $layer, middle $line';
+          for (int i = 0; i < want.length; i++) {
+            // A child that overflows is cut to exactly that room, so every
+            // pixel it shares with the border keeps its share of the border.
+            for (int channel = 0; channel < 4; channel++) {
+              expect(cut[i][channel], closeTo(want[i][channel], 2), reason: '$where: pixel $i is ${cut[i]}');
+            }
+            // A child that overflows nowhere is cut out of no pixel it is in.
+            if (want[i][1] > 0) expect(kept[i][1], greaterThan(0), reason: '$where: pixel $i is ${kept[i]}');
+          }
+          // Opposite sides are the same picture.
+          if (mirrored) expect(kept, kept.reversed.toList(), reason: where);
+        }
+
+        check('row', full.middleRow, spilled.middleRow, fitted.middleRow);
+        check('column', full.middleColumn, spilled.middleColumn, fitted.middleColumn);
+      }
+    });
+
+    testChecked('without a border the clip stays hard: boxes side by side cut what overflows at one pixel edge', (
+      WidgetTester tester,
+    ) async {
+      // Two boxes of 20 that meet halfway between two pixels, and on a quarter
+      // of one. The child of each overflows it on every side.
+      for (final double at in <double>[10.5, 10.25]) {
+        await pumpRaw(
+          tester,
+          RepaintBoundary(
+            key: const ValueKey<String>('shot'),
+            child: Padding(
+              padding: EdgeInsets.all(at),
+              child: KkRow(
+                shrinkWrap: true,
+                children: <Widget>[
+                  KkBox(width: 20, height: 20, clip: true, child: _spill(const ColoredBox(color: _green))),
+                  KkBox(width: 20, height: 20, clip: true, child: _spill(const ColoredBox(color: _red))),
+                ],
+              ),
+            ),
+          ),
+        );
+        final _Shot shot = await _shoot(tester, 'shot');
+        // Every pixel is all of one box or of neither: the two share none, and
+        // the ground shows through nowhere between them.
+        expect(shot.row(shot.height ~/ 2), matches(RegExp(r'^\.+G{20}R{20}\.+$')), reason: 'at $at');
+      }
     });
 
     testChecked('a clipped box that is all border shows nothing of its child', (WidgetTester tester) async {
