@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
 
@@ -10,6 +11,13 @@ List<KkHexCell> _cells(int n) => <KkHexCell>[
 
 Rect _cellRect(WidgetTester tester, String id) =>
     tester.getRect(find.ancestor(of: find.text(id), matching: find.byType(KkSurface)));
+
+/// The ids of the cells under [node] in the order a screen reader goes through them.
+List<String> _readingOrder(SemanticsNode node) => <String>[
+  if (node.label.startsWith('N-')) node.label.split(' ').first,
+  for (final SemanticsNode child in node.debugListChildrenInOrder(DebugSemanticsDumpOrder.traversalOrder))
+    ..._readingOrder(child),
+];
 
 void main() {
   setUpAll(loadKkFonts);
@@ -33,7 +41,13 @@ void main() {
 
   testWidgets('wraps to the width it is given', (WidgetTester tester) async {
     Future<int> columnsAt(double width) async {
-      await pumpKk(tester, KkBox(width: width, child: KkHexMatrix(cells: _cells(10))));
+      await pumpKk(
+        tester,
+        KkBox(
+          width: width,
+          child: KkHexMatrix(cells: _cells(10)),
+        ),
+      );
       expect(tester.takeException(), isNull);
       expect(tester.getSize(find.byType(KkHexMatrix)).width, lessThanOrEqualTo(width));
       return tester.allRenderObjects.whereType<RenderKkHexMatrix>().first.resolvedColumns;
@@ -50,7 +64,10 @@ void main() {
   testWidgets('is eight cells wide when the width is not limited', (WidgetTester tester) async {
     await pumpKk(
       tester,
-      KkScroll(axis: Axis.horizontal, child: KkHexMatrix(cells: _cells(20))),
+      KkScroll(
+        axis: Axis.horizontal,
+        child: KkHexMatrix(cells: _cells(20)),
+      ),
       size: const Size(400, 400),
     );
     expect(tester.takeException(), isNull);
@@ -67,10 +84,7 @@ void main() {
 
   testWidgets('taps land inside the hexagon only, even where rows interlock', (WidgetTester tester) async {
     final List<String> taps = <String>[];
-    await pumpKk(
-      tester,
-      KkHexMatrix(columns: 3, cells: _cells(6), onCellTap: (KkHexCell cell) => taps.add(cell.id)),
-    );
+    await pumpKk(tester, KkHexMatrix(columns: 3, cells: _cells(6), onCellTap: (KkHexCell cell) => taps.add(cell.id)));
     final Rect first = _cellRect(tester, 'N-00');
     await tester.tapAt(first.center);
     expect(taps, <String>['N-00']);
@@ -113,6 +127,88 @@ void main() {
     // The void cell takes no taps.
     await tester.tapAt(tester.getTopLeft(find.byType(KkHexMatrix)) + const Offset(32, 37));
     expect(taps, <String>['N-01']);
+  });
+
+  testWidgets('Tab goes through the cells in the order of the list, row by row', (WidgetTester tester) async {
+    // Each row of a honeycomb reaches a quarter of a cell into the next one.
+    for (final (int columns, int count) in <(int, int)>[(3, 9), (4, 8), (6, 12)]) {
+      final List<String> taps = <String>[];
+      final List<KkHexCell> cells = _cells(count);
+      // A gap in the comb is no stop.
+      cells[4] = const KkHexCell.empty();
+      await pumpKk(
+        tester,
+        KkRow(
+          cross: KkCrossAlign.start,
+          children: <Widget>[
+            KkHexMatrix(columns: columns, cells: cells, onCellTap: (KkHexCell cell) => taps.add(cell.id)),
+            // Beside the first row: it comes after the whole matrix.
+            KkPressable(
+              onPressed: () => taps.add('beside'),
+              builder: (BuildContext context, KkStates states) => const KkBox(width: 40, height: 40),
+            ),
+          ],
+        ),
+      );
+      for (int i = 0; i < count; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+      }
+      expect(taps, <String>[
+        for (final KkHexCell cell in cells)
+          if (!cell.isVoid) cell.id,
+        'beside',
+      ], reason: '$columns columns');
+
+      // And back again with Shift+Tab, from the last cell to the first.
+      taps.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      for (int i = 0; i < count - 1; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(taps, <String>['N-00'], reason: '$columns columns');
+      // The next matrix starts with the focus nowhere.
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('a screen reader goes through the cells in the order of the list', (WidgetTester tester) async {
+    final SemanticsHandle semantics = tester.ensureSemantics();
+    for (final (int columns, int count) in <(int, int)>[(3, 9), (4, 12), (6, 12)]) {
+      for (final bool tappable in <bool>[true, false]) {
+        final List<KkHexCell> cells = _cells(count);
+        cells[4] = const KkHexCell.empty();
+        await pumpKk(
+          tester,
+          KkRow(
+            cross: KkCrossAlign.start,
+            children: <Widget>[
+              KkHexMatrix(columns: columns, cells: cells, onCellTap: tappable ? (KkHexCell cell) {} : null),
+              // Something to read beside the first rows.
+              Semantics(label: 'N-BESIDE', child: const KkBox(width: 40, height: 100)),
+            ],
+          ),
+        );
+        // The matrix and what is beside it have one parent.
+        final SemanticsNode parent = tester.getSemantics(find.byType(KkHexMatrix)).parent!;
+        expect(_readingOrder(parent), <String>[
+          for (final KkHexCell cell in cells)
+            if (!cell.isVoid) cell.id,
+          'N-BESIDE',
+        ], reason: '$columns columns, tappable: $tappable');
+        // A cell is one node to a screen reader, and a button if it can be pressed.
+        final SemanticsData first = tester.getSemantics(find.text('N-00')).getSemanticsData();
+        expect(first.label, 'N-00 0% NOMINAL');
+        expect(first.flagsCollection.isButton, tappable);
+        expect(first.hasAction(SemanticsAction.tap), tappable);
+      }
+    }
+    semantics.dispose();
   });
 
   testWidgets('hover reports the cell and then null', (WidgetTester tester) async {
