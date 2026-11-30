@@ -542,7 +542,9 @@ class _LogRowState extends State<_LogRow> with SingleTickerProviderStateMixin {
         : _hovered
         ? c.bg300
         : const Color(0x00000000);
-    final Color fill = wash <= 0 ? base : Color.lerp(base, c.signalDim, wash)!;
+    // As `kk-row-in` does it: mixed premultiplied, so that over a clear ground the signal colour stays what it
+    // is and only its alpha goes. Channel by channel it would darken toward the black of a clear colour.
+    final Color fill = wash <= 0 ? base : kkMix(c.signalDim, wash, base);
     return KkFocusRing(
       visible: focused,
       offset: -2,

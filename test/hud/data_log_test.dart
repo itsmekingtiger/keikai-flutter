@@ -425,6 +425,55 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('the ground of a new line keeps the signal colour while it clears', (WidgetTester tester) async {
+    List<KkLogEntry> entries = <KkLogEntry>[_entry(1)];
+    late StateSetter rebuild;
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkBox(width: 600, child: KkDataLog(entries: entries, boot: false));
+        },
+      ),
+      motion: true,
+    );
+    const KkColors c = KkColors.standby;
+    List<int> rgb(Color color) => <int>[(color.r * 255).round(), (color.g * 255).round(), (color.b * 255).round()];
+    expect(rgb(c.signalDim), <int>[66, 36, 16]);
+
+    // What a browser paints for `.kk-log__row.is-new` at these moments of `kk-row-in`: the colour stays and
+    // its alpha goes, because CSS mixes the signal ground with the clear ground of the row premultiplied.
+    // 500ms rgb(66, 36, 16) · 600ms rgba(66, 36, 16, 0.8) · 800ms rgba(66, 36, 16, 0.4) · 900ms rgba(66, 36, 16, 0.2)
+    rebuild(() => entries = <KkLogEntry>[...entries, _entry(2)]);
+    await tester.pump();
+    int at = 0;
+    for (final (int ms, double alpha) in <(int, double)>[(500, 1), (600, 0.8), (800, 0.4), (900, 0.2), (1000, 0)]) {
+      await tester.pump(Duration(milliseconds: ms - at));
+      at = ms;
+      final Color ground = _rowFill(tester, 'EVENT 2')!;
+      expect(ground.a, closeTo(alpha, 1e-9), reason: 'at ${ms}ms');
+      if (alpha > 0) expect(rgb(ground), <int>[66, 36, 16], reason: 'at ${ms}ms');
+    }
+
+    // A row with a ground of its own goes from the signal ground to that: a critical line to the deep alert
+    // colour, a line under the pointer to the hover ground (rgb(59, 35, 21) at 600ms in a browser).
+    final TestGesture mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(find.text('EVENT 2')) + const Offset(0, 26));
+    addTearDown(mouse.removePointer);
+    rebuild(() => entries = <KkLogEntry>[...entries, _entry(3), _entry(4, level: KkLevel.critical)]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    final Color hovered = _rowFill(tester, 'EVENT 3')!;
+    expect(hovered.a, 1);
+    expect(rgb(hovered), <int>[59, 35, 21]);
+    expect(_rowFill(tester, 'EVENT 4'), Color.lerp(c.alertDeep, c.signalDim, 0.8));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(_rowFill(tester, 'EVENT 3'), c.bg300);
+    expect(_rowFill(tester, 'EVENT 4'), c.alertDeep);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a line that moves to another place in the list keeps its wipe', (WidgetTester tester) async {
     List<KkLogEntry> entries = <KkLogEntry>[_entry(1)];
     late StateSetter rebuild;
