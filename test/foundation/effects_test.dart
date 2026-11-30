@@ -13,7 +13,7 @@ Duration _ms(int value) => Duration(milliseconds: value);
 List<RecordedInvocation> _painted(WidgetTester tester, Finder owner, Size size) {
   final CustomPaint paint = tester.widget<CustomPaint>(find.descendant(of: owner, matching: find.byType(CustomPaint)));
   final TestRecordingCanvas canvas = TestRecordingCanvas();
-  paint.painter!.paint(canvas, size);
+  (paint.painter ?? paint.foregroundPainter)!.paint(canvas, size);
   return canvas.invocations;
 }
 
@@ -44,6 +44,33 @@ class _CappedCanvas implements Canvas {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+/// A child with a State, which writes down when that State is made and when it is thrown away.
+class _Lifecycle extends StatefulWidget {
+  const _Lifecycle(this.log);
+
+  final List<String> log;
+
+  @override
+  State<_Lifecycle> createState() => _LifecycleState();
+}
+
+class _LifecycleState extends State<_Lifecycle> {
+  @override
+  void initState() {
+    super.initState();
+    widget.log.add('initState');
+  }
+
+  @override
+  void dispose() {
+    widget.log.add('dispose');
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(width: 120, height: 80);
 }
 
 void main() {
@@ -139,6 +166,82 @@ void main() {
       canvas.paragraphs = 0;
       painter.paint(canvas, const Size(double.infinity, 13));
       expect(canvas.paragraphs, 0, reason: 'there is no end to fill up to');
+    });
+  });
+
+  group('KkCrt', () {
+    testChecked('keeps the State of its child when a texture is switched on or off', (WidgetTester tester) async {
+      final List<String> log = <String>[];
+      Widget crt({bool scanlines = false, bool sweep = false, bool noise = false}) =>
+          KkCrt(scanlines: scanlines, sweep: sweep, noise: noise, child: _Lifecycle(log));
+      await pumpKk(tester, crt(), motion: true);
+      expect(log, <String>['initState']);
+      final State<StatefulWidget> state = tester.state(find.byType(_Lifecycle));
+      // No signal: noise comes over the picture, and goes again.
+      await pumpKk(tester, crt(noise: true), motion: true);
+      expect(log, <String>['initState'], reason: 'noise on');
+      await pumpKk(tester, crt(), motion: true);
+      expect(log, <String>['initState'], reason: 'noise off');
+      // Every other way from one set of textures to another.
+      await pumpKk(tester, crt(scanlines: true), motion: true);
+      expect(log, <String>['initState'], reason: 'scan lines on');
+      await pumpKk(tester, crt(scanlines: true, sweep: true), motion: true);
+      expect(log, <String>['initState'], reason: 'sweep on');
+      await pumpKk(tester, crt(scanlines: true, sweep: true, noise: true), motion: true);
+      await pumpKk(tester, crt(scanlines: true), motion: true);
+      expect(log, <String>['initState'], reason: 'sweep and noise off');
+      await pumpKk(tester, crt(), motion: true);
+      expect(log, <String>['initState'], reason: 'everything off');
+      expect(tester.state(find.byType(_Lifecycle)), same(state));
+    });
+
+    testChecked('paints and ticks only for the textures that are on', (WidgetTester tester) async {
+      const Size panel = Size(120, 80);
+      Future<void> show({bool scanlines = false, bool sweep = false, bool noise = false}) async {
+        await pumpKk(
+          tester,
+          KkCrt(
+            scanlines: scanlines,
+            sweep: sweep,
+            noise: noise,
+            child: SizedBox(width: panel.width, height: panel.height),
+          ),
+          motion: true,
+        );
+        await tester.pump(_ms(20));
+      }
+
+      CustomPaint texture() =>
+          tester.widget<CustomPaint>(find.descendant(of: find.byType(KkCrt), matching: find.byType(CustomPaint)));
+      // The sweep is the one line of two pixels that the painter draws.
+      double sweepLine() => _painted(tester, find.byType(KkCrt), panel)
+          .where((RecordedInvocation call) => call.invocation.memberName == #drawRect)
+          .map((RecordedInvocation call) => call.invocation.positionalArguments.first as Rect)
+          .lastWhere((Rect rect) => rect.height == 2)
+          .top;
+
+      await show();
+      // The page of the harness has wiped in after 0.42s; from then on only the texture can ask for frames.
+      await tester.pump(_ms(600));
+      await tester.pump(_ms(20));
+      expect(texture().foregroundPainter, isNull);
+      expect(tester.getSize(find.byType(KkCrt)), panel);
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: 'nothing is on');
+      await show(scanlines: true);
+      expect(texture().foregroundPainter, isNotNull);
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: 'scan lines stand still');
+      await show(scanlines: true, sweep: true);
+      expect(tester.binding.hasScheduledFrame, isTrue, reason: 'the sweep runs');
+      final double line = sweepLine();
+      await tester.pump(_ms(1000));
+      expect(sweepLine() - line, closeTo(panel.height / 5, 0.001), reason: 'down the panel in 5s');
+      await show(scanlines: true);
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: 'the sweep is off again');
+      await show(noise: true);
+      expect(tester.binding.hasScheduledFrame, isTrue, reason: 'the noise flickers');
+      await show();
+      expect(texture().foregroundPainter, isNull);
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: 'everything is off again');
     });
   });
 }

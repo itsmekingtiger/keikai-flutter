@@ -211,6 +211,9 @@ class _MarqueePainter extends CustomPainter {
 /// sweeps down every 5s, and flickering noise at 9% opacity.
 ///
 /// The language keeps these for large display panels and for "no signal".
+///
+/// The child keeps its place in the tree whatever is switched on, so a
+/// texture can come and go without the child losing its state.
 class KkCrt extends StatelessWidget {
   const KkCrt({super.key, this.scanlines = true, this.sweep = false, this.noise = false, required this.child});
 
@@ -222,18 +225,24 @@ class KkCrt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final KkColors c = KeikaiTheme.of(context).colors;
-    if (!scanlines && !sweep && !noise) return child;
-    Widget paint(ValueListenable<Duration>? time) => CustomPaint(
-      foregroundPainter: _CrtPainter(
-        scanColor: scanlines ? kkFade(c.bg000, 0.5) : null,
-        sweepColor: sweep ? c.signal : null,
-        noise: noise,
-        time: time,
+    final bool moving = sweep || noise;
+    // The same widgets for every set of textures: a child that moved to
+    // another depth would be built anew. A loop that is not enabled starts no
+    // ticker, and a CustomPaint without a painter draws nothing.
+    return KkLoop(
+      enabled: moving,
+      builder: (BuildContext context, ValueListenable<Duration> time) => CustomPaint(
+        foregroundPainter: scanlines || moving
+            ? _CrtPainter(
+                scanColor: scanlines ? kkFade(c.bg000, 0.5) : null,
+                sweepColor: sweep ? c.signal : null,
+                noise: noise,
+                time: moving ? time : null,
+              )
+            : null,
+        child: child,
       ),
-      child: child,
     );
-    if (!sweep && !noise) return paint(null);
-    return KkLoop(builder: (BuildContext context, ValueListenable<Duration> time) => paint(time));
   }
 }
 
