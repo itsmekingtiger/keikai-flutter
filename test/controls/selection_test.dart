@@ -1294,6 +1294,63 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('the mark: a chosen option keeps its signal outline when it is disabled', (WidgetTester tester) async {
+      // What matches the hexagon on its ground, in [edge], with or without the core.
+      Object mark(Color edge, {required bool core}) {
+        PaintPattern outline() => paints
+          ..path(color: c.bg100, style: PaintingStyle.fill)
+          ..path(color: edge, style: PaintingStyle.stroke, strokeWidth: 1.5);
+        return core
+            ? (outline()..path(color: c.signal, style: PaintingStyle.fill))
+            : allOf(outline(), isNot(outline()..path()));
+      }
+
+      await pumpKk(
+        tester,
+        KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          gap: 16,
+          children: <Widget>[
+            KkRadioGroup<String>(options: _modes, value: 'manual', onChanged: (String v) {}),
+            KkRadioGroup<String>(options: _modes, value: 'locked', onChanged: (String v) {}),
+            const KkRadioGroup<String>(options: _modes, value: 'auto'),
+          ],
+        ),
+      );
+      final Finder marks = find.descendant(of: find.byType(KkRadioGroup<String>), matching: find.byType(CustomPaint));
+      expect(marks, findsNWidgets(12));
+      // A live group: the chosen option in signal, the others in faint ink, the disabled one in offline.
+      expect(marks.at(0), mark(c.inkFaint, core: false));
+      expect(marks.at(1), mark(c.signal, core: true));
+      expect(marks.at(2), mark(c.offline, core: false));
+      // The disabled option is the chosen one. In the style sheet "checked" is the stronger rule: the hexagon
+      // stays in signal around the signal core, and only the label goes faint.
+      expect(marks.at(6), mark(c.signal, core: true));
+      final Finder label = find.ancestor(of: find.text('LOCKED').at(1), matching: find.byType(KkText));
+      expect(tester.widget<KkText>(label.first).color, c.inkFaint);
+      // A disabled group: the same for its chosen option, offline for the others.
+      expect(marks.at(8), mark(c.signal, core: true));
+      expect(marks.at(9), mark(c.offline, core: false));
+      expect(marks.at(11), mark(c.offline, core: false));
+    });
+
+    testWidgets('the mark: a hovered option is outlined in signal, unless it is disabled', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        KkStateOverride(
+          hovered: true,
+          child: KkRadioGroup<String>(options: _modes, value: null, onChanged: (String v) {}),
+        ),
+      );
+      final Finder marks = find.descendant(of: find.byType(KkRadioGroup<String>), matching: find.byType(CustomPaint));
+      PaintPattern outline(Color edge) => paints
+        ..path(color: c.bg100, style: PaintingStyle.fill)
+        ..path(color: edge, style: PaintingStyle.stroke, strokeWidth: 1.5);
+      expect(marks.at(0), outline(c.signal));
+      expect(marks.at(2), outline(c.offline));
+    });
+
     testWidgets('announces radio buttons', (WidgetTester tester) async {
       final SemanticsHandle handle = tester.ensureSemantics();
       await pumpKk(tester, KkRadioGroup<String>(options: _modes, value: 'manual', onChanged: (String v) {}));

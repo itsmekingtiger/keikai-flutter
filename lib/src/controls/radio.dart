@@ -30,7 +30,8 @@ class KkRadioOption<T> {
 }
 
 /// A group of options of which exactly one is chosen. The mark is a hexagon
-/// with a signal core.
+/// with a signal core. A disabled option has a faint label and an offline
+/// hexagon, unless it is the chosen one: that keeps its mark in signal.
 ///
 /// The group is one tab stop; arrow keys move the choice between live
 /// options and wrap at the ends, Home and End choose the first and the last.
@@ -221,7 +222,11 @@ class _KkRadioGroupState<T> extends State<KkRadioGroup<T>> {
           excludeSemantics: option.semanticLabel != null,
           builder: (BuildContext context, KkStates raw) {
             final KkStates s = KkStateOverride.resolve(context, raw);
-            final Color edge = !live ? c.offline : ((chosen || s.hovered) ? c.signal : c.inkFaint);
+            // The order in which the web system weighs its rules: `:checked`
+            // is more specific than `.is-disabled`, and that one comes after
+            // `:hover`. So a disabled option that is chosen keeps the signal
+            // hexagon around its signal core, and only its label goes faint.
+            final Color edge = chosen ? c.signal : (!live ? c.offline : (s.hovered ? c.signal : c.inkFaint));
             return KkRow(
               shrinkWrap: true,
               gap: m.space2,
