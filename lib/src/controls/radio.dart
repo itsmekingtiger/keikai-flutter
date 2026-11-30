@@ -33,7 +33,9 @@ class KkRadioOption<T> {
 /// with a signal core.
 ///
 /// The group is one tab stop; arrow keys move the choice between live
-/// options and wrap at the ends.
+/// options and wrap at the ends, Home and End choose the first and the last.
+/// Pressed with Alt, Ctrl or Meta held, these keys are left to the shortcuts
+/// of the app.
 class KkRadioGroup<T> extends StatefulWidget {
   const KkRadioGroup({
     super.key,
@@ -135,6 +137,10 @@ class _KkRadioGroupState<T> extends State<KkRadioGroup<T>> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    // With Alt, Ctrl or Meta held the key is not for the group: Alt+Left is a
+    // shortcut of the app, or of the browser it runs in.
+    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
+    if (keyboard.isAltPressed || keyboard.isControlPressed || keyboard.isMetaPressed) return KeyEventResult.ignored;
     final int current = _nodes.indexWhere((FocusNode n) => n.hasPrimaryFocus);
     if (current < 0) return KeyEventResult.ignored;
     final LogicalKeyboardKey key = event.logicalKey;

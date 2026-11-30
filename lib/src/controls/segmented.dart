@@ -42,7 +42,9 @@ class KkSegment<T> {
 /// Every segment carries a lamp, a small square that fills when the segment
 /// is on. The lamp's place is always reserved, so selecting never moves the
 /// text. Arrow keys move between segments; in single mode the selection
-/// follows the focus, as in a radio group.
+/// follows the focus, as in a radio group. Home and End go to the first and
+/// the last segment. Pressed with Alt, Ctrl or Meta held, these keys are left
+/// to the shortcuts of the app.
 class KkSegmented<T> extends StatefulWidget {
   /// Exactly one segment is on.
   const KkSegmented({
@@ -174,6 +176,10 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    // With Alt, Ctrl or Meta held the key is not for the control: Alt+Left is
+    // a shortcut of the app, or of the browser it runs in.
+    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
+    if (keyboard.isAltPressed || keyboard.isControlPressed || keyboard.isMetaPressed) return KeyEventResult.ignored;
     final int current = _nodes.indexWhere((FocusNode n) => n.hasPrimaryFocus);
     if (current < 0) return KeyEventResult.ignored;
     final LogicalKeyboardKey key = event.logicalKey;

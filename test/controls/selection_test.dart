@@ -84,6 +84,40 @@ Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
   await tester.pump();
 }
 
+/// Presses [key] with [modifier] held and builds the frame that follows. Tells whether anything took the key.
+Future<bool> _chord(WidgetTester tester, LogicalKeyboardKey modifier, LogicalKeyboardKey key) async {
+  await tester.sendKeyDownEvent(modifier);
+  final bool handled = await tester.sendKeyEvent(key);
+  await tester.sendKeyUpEvent(modifier);
+  await tester.pump();
+  return handled;
+}
+
+/// What an app binds to a key of its own, Alt+Left here.
+class _BackIntent extends Intent {
+  const _BackIntent();
+}
+
+/// [child] in an app that goes back on Alt+Left and calls [onBack] when it does.
+Widget _withBackShortcut({required VoidCallback onBack, required Widget child}) {
+  return Shortcuts(
+    shortcuts: const <ShortcutActivator, Intent>{
+      SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): _BackIntent(),
+    },
+    child: Actions(
+      actions: <Type, Action<Intent>>{
+        _BackIntent: CallbackAction<_BackIntent>(
+          onInvoke: (_BackIntent intent) {
+            onBack();
+            return null;
+          },
+        ),
+      },
+      child: child,
+    ),
+  );
+}
+
 void main() {
   setUpAll(loadKkFonts);
 
@@ -228,6 +262,37 @@ void main() {
       await _press(tester, LogicalKeyboardKey.arrowRight);
       expect(segment(1).left - ring, moreOrLessEquals(view.left, epsilon: 0.01));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('keys pressed with Alt, Ctrl or Meta held are left to the app', (WidgetTester tester) async {
+      final List<String> changes = <String>[];
+      int back = 0;
+      await pumpKk(
+        tester,
+        _withBackShortcut(
+          onBack: () => back++,
+          child: Hold<String>(
+            initial: '6h',
+            onChanged: changes.add,
+            builder: (BuildContext context, String value, ValueChanged<String> set) =>
+                KkSegmented<String>(segments: _ranges, value: value, onChanged: set),
+          ),
+        ),
+      );
+      await _press(tester, LogicalKeyboardKey.tab);
+      await _chord(tester, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.arrowLeft);
+      expect(back, 1, reason: 'the shortcut of the app ran');
+      expect(await _chord(tester, LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.end), isFalse);
+      expect(await _chord(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.arrowRight), isFalse);
+      expect(await _chord(tester, LogicalKeyboardKey.altRight, LogicalKeyboardKey.home), isFalse);
+      expect(changes, isEmpty);
+      // The focus did not move either: a plain arrow goes on from the segment that was selected.
+      await _press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(changes, <String>['1h']);
+      // Shift is not such a key. A browser moves a radio group with it held, too.
+      expect(await _chord(tester, LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.arrowRight), isTrue);
+      expect(changes, <String>['1h', '6h']);
+      expect(back, 1);
     });
 
     testWidgets('Tab leaves the group in one step', (WidgetTester tester) async {
@@ -956,6 +1021,37 @@ void main() {
       expect(changes.last, 1);
       expect(mark(1).top - ring, moreOrLessEquals(view.top, epsilon: 0.01));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('keys pressed with Alt, Ctrl or Meta held are left to the app', (WidgetTester tester) async {
+      final List<String> changes = <String>[];
+      int back = 0;
+      await pumpKk(
+        tester,
+        _withBackShortcut(
+          onBack: () => back++,
+          child: Hold<String>(
+            initial: 'manual',
+            onChanged: changes.add,
+            builder: (BuildContext context, String value, ValueChanged<String> set) =>
+                KkRadioGroup<String>(options: _modes, value: value, onChanged: set),
+          ),
+        ),
+      );
+      await _press(tester, LogicalKeyboardKey.tab);
+      await _chord(tester, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.arrowLeft);
+      expect(back, 1, reason: 'the shortcut of the app ran');
+      expect(await _chord(tester, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.arrowDown), isFalse);
+      expect(await _chord(tester, LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.end), isFalse);
+      expect(await _chord(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.home), isFalse);
+      expect(changes, isEmpty);
+      // The focus did not move either: a plain arrow goes on from the option that was chosen.
+      await _press(tester, LogicalKeyboardKey.arrowUp);
+      expect(changes, <String>['auto']);
+      // Shift is not such a key. A browser moves a radio group with it held, too.
+      expect(await _chord(tester, LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.arrowDown), isTrue);
+      expect(changes, <String>['auto', 'manual']);
+      expect(back, 1);
     });
 
     testWidgets('with nothing chosen Tab lands on the first live option', (WidgetTester tester) async {
