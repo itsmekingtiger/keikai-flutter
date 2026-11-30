@@ -896,6 +896,52 @@ void main() {
       await tester.tap(find.byType(KkIcon), warnIfMissed: false);
       expect(calls, 0);
     });
+
+    testWidgets('a semantic label is read instead of the words of the chip', (WidgetTester tester) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      await pumpKk(
+        tester,
+        KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          children: <Widget>[
+            KkChip(label: 'add note', icon: KkIcons.plus, semanticLabel: 'Add a note', onPressed: () {}),
+            KkChip.filter(
+              label: 'critical',
+              cjk: '警報',
+              selected: true,
+              semanticLabel: 'Only critical',
+              onSelected: (bool v) {},
+            ),
+            KkChip.suggestion(label: 'last 24h', semanticLabel: 'The last day', onPressed: () {}),
+            KkChip.input(label: 'op-07', cjk: '宛先', semanticLabel: 'Operator 7', onRemove: () {}),
+            KkChip.input(
+              label: 'op-08',
+              semanticLabel: 'Operator 8',
+              removeLabel: 'Remove operator 8',
+              onPressed: () {},
+              onRemove: () {},
+            ),
+            KkChip(label: 'plain', cjk: '普通', onPressed: () {}),
+          ],
+        ),
+      );
+      SemanticsNode chip(int i) => tester.getSemantics(find.byType(KkChip).at(i));
+      expect(chip(0), isSemantics(label: 'Add a note', isButton: true, hasTapAction: true));
+      expect(chip(1), isSemantics(label: 'Only critical', hasToggledState: true, isToggled: true, hasTapAction: true));
+      expect(chip(2), isSemantics(label: 'The last day', isButton: true));
+      // An input chip keeps its remove button, as a node of its own.
+      expect(chip(3), isSemantics(label: 'Operator 7'));
+      expect(tester.getSemantics(find.bySemanticsLabel('Remove')), isSemantics(isButton: true, hasTapAction: true));
+      expect(chip(4), isSemantics(label: 'Operator 8', isButton: true, hasTapAction: true));
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Remove operator 8')),
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+      // Without one the words are read.
+      expect(chip(5), isSemantics(label: '普通\nPLAIN', isButton: true));
+      handle.dispose();
+    });
   });
 
   group('KkCheckbox', () {

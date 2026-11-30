@@ -126,6 +126,9 @@ class KkChip extends StatelessWidget {
   final bool enabled;
   final FocusNode? focusNode;
   final bool autofocus;
+
+  /// Replaces the visible text for screen readers. The remove button of an
+  /// input chip keeps its own name, [removeLabel].
   final String? semanticLabel;
 
   /// What the remove button is called for screen readers.
@@ -166,6 +169,9 @@ class KkChip extends StatelessWidget {
       final KkIconData? lead = icon;
       final String? cjkWord = cjk;
       final VoidCallback? remove = onRemove;
+      // A semantic label is read instead of the words of the chip, not with
+      // them. The remove button is not one of the words.
+      Widget word(Widget text) => semanticLabel == null ? text : ExcludeSemantics(child: text);
       return KkFocusRing(
         visible: s.focused,
         offset: 2,
@@ -192,18 +198,20 @@ class KkChip extends StatelessWidget {
                     edges: KkEdges.line(on ? c.signal : c.inkFaint, width: 1.5),
                   ),
                 ),
-              if (cjkWord != null && cjkWord.isNotEmpty) KkText.cjk(cjkWord, size: 13, color: ink, squeeze: 0.8),
+              if (cjkWord != null && cjkWord.isNotEmpty) word(KkText.cjk(cjkWord, size: 13, color: ink, squeeze: 0.8)),
               // The label is the part that gives way when the chip is offered
               // less room than it needs, so the remove button stays inside.
               if (label.isNotEmpty)
                 KkFlexible(
-                  child: KkText.en(
-                    label,
-                    size: 13,
-                    weight: FontWeight.w600,
-                    spacing: 0.08,
-                    color: ink,
-                    overflow: TextOverflow.ellipsis,
+                  child: word(
+                    KkText.en(
+                      label,
+                      size: 13,
+                      weight: FontWeight.w600,
+                      spacing: 0.08,
+                      color: ink,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
               if (isInput) _ChipRemove(onPressed: enabled ? remove : null, label: removeLabel, colors: c, metrics: m),
