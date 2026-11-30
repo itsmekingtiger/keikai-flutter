@@ -424,6 +424,10 @@ class RenderKkScreen extends RenderBox
     ).height;
     // Height left between command bar and footer (infinite when unbounded).
     double middle = bounded ? math.max(0, height - hc - hf) : double.infinity;
+    // Without a height limit the regions are as tall as their content, and at
+    // least as tall as the bars leave of the least height the screen is to
+    // have (a page that fills the window and scrolls when it is taller).
+    final double least = math.max(0, c.minHeight - hc - hf);
 
     switch (_mode) {
       case KkScreenMode.expanded:
@@ -443,7 +447,7 @@ class RenderKkScreen extends RenderBox
           Size sideS = lay(side, BoxConstraints(maxWidth: math.max(0, width - navS.width)));
           final double bodyW = math.max(0, width - navS.width - sideS.width);
           final Size bodyS = lay(body, BoxConstraints(minWidth: bodyW, maxWidth: bodyW));
-          middle = math.max(bodyS.height, math.max(navS.height, sideS.height));
+          middle = math.max(least, math.max(bodyS.height, math.max(navS.height, sideS.height)));
           navS = stretch(nav, navS, middle);
           sideS = stretch(side, sideS, middle);
           stretch(body, bodyS, middle);
@@ -465,8 +469,11 @@ class RenderKkScreen extends RenderBox
           final double rightW = math.max(0, width - navS.width);
           final Size bodyS = lay(body, BoxConstraints(minWidth: rightW, maxWidth: rightW));
           final Size sideS = lay(side, BoxConstraints(minWidth: rightW, maxWidth: rightW));
-          middle = math.max(navS.height, bodyS.height + sideS.height);
+          final double stacked = bodyS.height + sideS.height;
+          middle = math.max(least, math.max(navS.height, stacked));
           navS = stretch(nav, navS, middle);
+          // The body takes what the side leaves, as it does with a limit.
+          stretch(body, bodyS, bodyS.height + (middle - stacked));
           put(nav, 0, hc);
           put(body, navS.width, hc);
           put(side, navS.width, hc + middle - sideS.height);
@@ -485,10 +492,13 @@ class RenderKkScreen extends RenderBox
           put(nav, 0, hc + hb + hs);
         } else {
           final BoxConstraints full = BoxConstraints(minWidth: width, maxWidth: width);
-          final double hb = lay(body, full).height;
+          final Size bodyS = lay(body, full);
           final double hs = lay(side, full).height;
           final double hn = lay(nav, full).height;
-          middle = hb + hs + hn;
+          final double stacked = bodyS.height + hs + hn;
+          middle = math.max(least, stacked);
+          // The body takes the extra, so that side and nav sit on the footer.
+          final double hb = stretch(body, bodyS, bodyS.height + (middle - stacked)).height;
           put(body, 0, hc);
           put(side, 0, hc + hb);
           put(nav, 0, hc + hb + hs);

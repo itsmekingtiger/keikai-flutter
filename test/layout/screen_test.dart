@@ -557,6 +557,107 @@ void main() {
       }
     });
 
+    testChecked('with a least height and no limit the regions fill the height the screen takes', (
+      WidgetTester tester,
+    ) async {
+      // A page that is at least as tall as the window and scrolls when its
+      // content is taller.
+      Widget page(Widget screen) => LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints window) => SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: window.maxHeight),
+            child: screen,
+          ),
+        ),
+      );
+      Future<void> pump(Size size, {double bodyHeight = 100}) => pumpRaw(
+        tester,
+        page(_screen(padding: EdgeInsets.zero, bodyHeight: bodyHeight)),
+        size: size,
+        loose: false,
+      );
+
+      // 840 and wider: nav, body and side all reach the footer.
+      await pump(const Size(1000, 600));
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.byType(KkScreen)), const Size(1000, 600));
+      expect(rectOf(tester, 'foot'), const Rect.fromLTWH(0, 568, 1000, 32));
+      expect(rectOf(tester, 'nav'), const Rect.fromLTWH(0, 48, 72, 520));
+      expect(rectOf(tester, 'body'), const Rect.fromLTWH(72, 48, 728, 520));
+      expect(rectOf(tester, 'side'), const Rect.fromLTWH(800, 48, 200, 520));
+
+      // 600 to 839: the nav reaches the footer, the body takes what the side leaves.
+      await pump(const Size(700, 600));
+      expect(tester.getSize(find.byType(KkScreen)), const Size(700, 600));
+      expect(rectOf(tester, 'foot'), const Rect.fromLTWH(0, 568, 700, 32));
+      expect(rectOf(tester, 'nav'), const Rect.fromLTWH(0, 48, 72, 520));
+      expect(rectOf(tester, 'body'), const Rect.fromLTWH(72, 48, 628, 420));
+      expect(rectOf(tester, 'side'), const Rect.fromLTWH(72, 468, 628, 100));
+
+      // Below 600: the body takes the extra; side and nav bar sit on the footer.
+      await pump(const Size(400, 600));
+      expect(tester.getSize(find.byType(KkScreen)), const Size(400, 600));
+      expect(rectOf(tester, 'foot'), const Rect.fromLTWH(0, 568, 400, 32));
+      expect(rectOf(tester, 'body'), const Rect.fromLTWH(0, 48, 400, 356));
+      expect(rectOf(tester, 'side'), const Rect.fromLTWH(0, 404, 400, 100));
+      expect(rectOf(tester, 'nav'), const Rect.fromLTWH(0, 504, 400, 64));
+
+      // Content taller than the least height: the screen is as tall as that.
+      for (final (Size size, double height) in const <(Size, double)>[
+        (Size(1000, 600), 48 + 900 + 32),
+        (Size(700, 600), 48 + 900 + 100 + 32),
+        (Size(400, 600), 48 + 900 + 100 + 64 + 32),
+      ]) {
+        await pump(size, bodyHeight: 900);
+        expect(tester.takeException(), isNull, reason: '$size');
+        expect(tester.getSize(find.byType(KkScreen)).height, height, reason: '$size');
+        expect(rectOf(tester, 'body').height, 900, reason: '$size');
+        expect(rectOf(tester, 'foot').bottom, height, reason: '$size');
+      }
+    });
+
+    testChecked('without a height limit a nav taller than body and side gives the body the rest', (
+      WidgetTester tester,
+    ) async {
+      // 600 to 839, nav 500 tall: the side sits on the footer, and the body
+      // fills what is above it.
+      await pumpRaw(
+        tester,
+        SingleChildScrollView(child: _screen(padding: EdgeInsets.zero, navHeight: 500)),
+        size: const Size(700, 600),
+        loose: false,
+      );
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.byType(KkScreen)).height, 48 + 500 + 32);
+      expect(rectOf(tester, 'nav'), const Rect.fromLTWH(0, 48, 72, 500));
+      expect(rectOf(tester, 'side'), const Rect.fromLTWH(72, 448, 628, 100));
+      expect(rectOf(tester, 'body'), const Rect.fromLTWH(72, 48, 628, 400));
+    });
+
+    testChecked('without a height limit a body that needs no stretching is laid out once', (WidgetTester tester) async {
+      // The body is as tall as the screen less the side: 0.1 + 0.2 - 0.2, which
+      // in floating point is a little more than 0.1. That must not count as
+      // room to stretch into.
+      final List<BoxConstraints> seen = <BoxConstraints>[];
+      Widget screen() => KkScreen(
+        padding: EdgeInsets.zero,
+        body: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            seen.add(constraints);
+            return const SizedBox(height: 0.1);
+          },
+        ),
+        side: const SizedBox(height: 0.2),
+      );
+      for (final Size size in const <Size>[Size(700, 600), Size(400, 600)]) {
+        seen.clear();
+        await pumpRaw(tester, SingleChildScrollView(child: screen()), size: size, loose: false);
+        expect(tester.takeException(), isNull, reason: '$size');
+        expect(seen, <BoxConstraints>[BoxConstraints(minWidth: size.width, maxWidth: size.width)], reason: '$size');
+        expect(tester.getSize(find.byType(KkScreen)).height, 0.1 + 0.2, reason: '$size');
+      }
+    });
+
     testChecked('safeArea keeps clear of system intrusions and the keyboard', (WidgetTester tester) async {
       Widget build({required bool safeArea}) => MediaQuery(
         data: const MediaQueryData(
