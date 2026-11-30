@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui show Image;
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/gestures.dart';
@@ -33,6 +35,70 @@ void main() {
       await _pump(tester, KkSplit(ratio: 0.25, first: box('a'), second: box('b')));
       expect(rectOf(tester, 'a').width, 98);
       expect(rectOf(tester, 'b').left, 106);
+    });
+
+    testChecked('the divider sits on a whole pixel', (WidgetTester tester) async {
+      // Half of the 393px to share is 196.5.
+      await _pump(tester, KkSplit(first: box('a'), second: box('b')), size: const Size(401, 200));
+      expect(rectOf(tester, 'a'), const Rect.fromLTWH(0, 0, 197, 200));
+      expect(tester.getRect(_handle), const Rect.fromLTWH(197, 0, 8, 200));
+      expect(rectOf(tester, 'b'), const Rect.fromLTWH(205, 0, 196, 200));
+      final RenderKkSplit r = tester.renderObject<RenderKkSplit>(find.byType(KkSplit));
+      expect(r.firstExtent, 197);
+      expect(r.clampFirst(120.4), 120);
+      expect(r.clampFirst(120.5), 121);
+      // Three tenths of 712 is 213.6.
+      await _pump(tester, KkSplit(ratio: 0.3, first: box('a'), second: box('b')), size: const Size(720, 200));
+      expect(rectOf(tester, 'a').width, 214);
+      expect(rectOf(tester, 'b'), const Rect.fromLTWH(222, 0, 498, 200));
+      // A vertical split: six tenths of 152 is 91.2.
+      await _pump(
+        tester,
+        KkSplit(axis: Axis.vertical, ratio: 0.6, first: box('a'), second: box('b')),
+        size: const Size(300, 160),
+      );
+      expect(rectOf(tester, 'a'), const Rect.fromLTWH(0, 0, 300, 91));
+      expect(rectOf(tester, 'b'), const Rect.fromLTWH(0, 99, 300, 61));
+      // Rounding never takes a pane below its minimum.
+      await _pump(
+        tester,
+        KkSplit(ratio: 0, minFirst: 48.5, first: box('a'), second: box('b')),
+        size: const Size(401, 200),
+      );
+      expect(rectOf(tester, 'a').width, 48.5);
+      // The cross intrinsic asks the panes at the same whole extents.
+      await _pump(tester, KkSplit(ratio: 0.5, first: const KkAspect(ratio: 1), second: box('b', 50, 60)));
+      expect(tester.renderObject<RenderKkSplit>(find.byType(KkSplit)).getMinIntrinsicHeight(401), 197);
+    });
+
+    testChecked('at an odd width the 1px line of the handle is still one pixel wide', (WidgetTester tester) async {
+      const Color line = Color(0xFF643412);
+      const Color panel = Color(0xFF0C0C0E);
+      const Widget pane = KkBox(fill: panel, edges: KkEdges(left: KkSide(line), right: KkSide(line)));
+      await pumpRaw(
+        tester,
+        const RepaintBoundary(
+          child: SizedBox(width: 401, height: 100, child: KkSplit(enabled: false, first: pane, second: pane)),
+        ),
+      );
+      // One row of the picture at one pixel for one logical pixel.
+      late ui.Image image;
+      late ByteData bytes;
+      await tester.runAsync(() async {
+        image = await tester.renderObject<RenderRepaintBoundary>(find.byType(RepaintBoundary)).toImage();
+        bytes = (await image.toByteData())!;
+      });
+      addTearDown(image.dispose);
+      int rgb(int x) => bytes.getUint32((10 * image.width + x) * 4) >> 8;
+      const int lineRgb = 0x643412;
+      const int panelRgb = 0x0C0C0E;
+      // The first pane ends at 197 with its line; the handle's line is its
+      // fourth pixel; the second pane starts at 205 with its line.
+      expect(<int>[for (int x = 195; x < 207; x++) rgb(x)], <int>[
+        panelRgb, lineRgb, // 195, 196
+        0, 0, 0, KkColors.standby.line.toARGB32() & 0xFFFFFF, 0, 0, 0, 0, // 197 to 204: the handle
+        lineRgb, panelRgb, // 205, 206
+      ]);
     });
 
     testChecked('keeps both panes at their minimum', (WidgetTester tester) async {
@@ -288,6 +354,35 @@ void main() {
       await _settle(tester);
     });
 
+    testChecked('a drag leaves the divider on a whole pixel and reports the share of that pixel', (
+      WidgetTester tester,
+    ) async {
+      final List<double> log = <double>[];
+      // 400 to share: the handle starts at 200.
+      await _pump(
+        tester,
+        KkSplit(onChanged: log.add, first: box('a'), second: box('b')),
+        size: const Size(408, 200),
+      );
+      final TestGesture gesture = await tester.startGesture(tester.getCenter(_handle));
+      await gesture.moveBy(const Offset(30, 0));
+      await tester.pump();
+      // The share of 230 in 400, times 400, is 229.99999999999997.
+      expect(rectOf(tester, 'a').width, 230);
+      expect(log.last, 230 / 400);
+      await gesture.moveBy(const Offset(0.4, 0));
+      await tester.pump();
+      expect(rectOf(tester, 'a').width, 230);
+      expect(log.last, 230 / 400);
+      // 30.8 from where it started.
+      await gesture.moveBy(const Offset(0.4, 0));
+      await tester.pump();
+      expect(rectOf(tester, 'a').width, 231);
+      expect(log.last, 231 / 400);
+      await gesture.up();
+      await _settle(tester);
+    });
+
     testChecked('a vertical split drags vertically', (WidgetTester tester) async {
       await _pump(tester, KkSplit(axis: Axis.vertical, first: box('a'), second: box('b')));
       await tester.drag(_handle, const Offset(0, 30));
@@ -469,15 +564,16 @@ void main() {
       // The slider itself is the focusable node.
       expect(data.flagsCollection.isSlider, isTrue);
       expect(data.flagsCollection.isFocused, Tristate.isFalse);
-      // A step is five percent of the space, as announced.
+      // A step is five percent of the space, as announced: 19.6px, which the
+      // divider takes on whole pixels.
       tester.semantics.increase(find.semantics.byLabel('Log width'));
       await tester.pump();
-      expect(rectOf(tester, 'a').width, closeTo(0.30 * 392, 1e-6));
+      expect(rectOf(tester, 'a').width, 118);
       expect(tester.getSemantics(find.bySemanticsLabel('Log width')).value, '30%');
       tester.semantics.decrease(find.semantics.byLabel('Log width'));
       tester.semantics.decrease(find.semantics.byLabel('Log width'));
       await tester.pump();
-      expect(rectOf(tester, 'a').width, closeTo(0.20 * 392, 1e-6));
+      expect(rectOf(tester, 'a').width, 78);
       // Steps stop at the minimums.
       for (int i = 0; i < 6; i++) {
         tester.semantics.decrease(find.semantics.byLabel('Log width'));

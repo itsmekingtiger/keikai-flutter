@@ -13,7 +13,8 @@ import '../widgets/pressable.dart';
 ///
 /// [ratio] is the share of the space (without the handle) that the first pane
 /// takes. Give [ratio] and [onChanged] to control it, or leave [ratio] null
-/// and the split keeps its own, starting at [initialRatio].
+/// and the split keeps its own, starting at [initialRatio]. The divider sits
+/// on a whole pixel, so the pane can be up to half a pixel off its share.
 ///
 /// The handle is 8px: a 1px line with a dashed grip. Drag it, or focus it and
 /// use the arrow keys (4px, 24px with Shift), Home and End; a double tap puts
@@ -394,13 +395,16 @@ class RenderKkSplit extends RenderBox
   double get firstExtent => _firstExtent;
   double _firstExtent = 0;
 
-  /// [extent] limited so that both panes keep their minimum.
+  /// The extent the first pane takes when it is asked to be [extent] long: on
+  /// a whole pixel, and limited so that both panes keep their minimum.
   double clampFirst(double extent) => _clampFirst(extent, _available);
 
   double _clampFirst(double extent, double available) {
     final double lo = math.min(_minFirst, available);
     final double hi = math.max(lo, available - _minSecond);
-    return extent.clamp(lo, hi);
+    // The divider is a 1px line, and so are the edges of the panes next to
+    // it: between two pixels each of them would be painted across both.
+    return extent.roundToDouble().clamp(lo, hi);
   }
 
   bool get _horizontal => _axis == Axis.horizontal;
