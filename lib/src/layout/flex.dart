@@ -584,16 +584,28 @@ class RenderKkFlex extends RenderBox
           used[i] = c;
           sizes[i] = layoutChild(child, c);
         }
-        // Pass 5: the stretch children follow the line once more, this time
-        // at the main size they have, so the passes end here.
+        // Pass 5: the stretch children follow the line once more. A flexible
+        // child stays within its share and a child that keeps its own main
+        // size takes no more than it has, so the passes end here. Neither is
+        // held to the main size it has: a flexible child may be larger at
+        // this line (a box whose width follows its height), and a child held
+        // to an exact size on both axes would be a relayout boundary, so the
+        // flex would not be laid out again when its content changes later.
         line = _measureLine(sizes, used, getBaseline, minCross, maxCross);
         i = 0;
         for (RenderBox? child = firstChild; child != null; child = childAfter(child), i++) {
           final KkFlexParentData pd = child.parentData! as KkFlexParentData;
           if (_crossFor(pd) != KkCrossAlign.stretch) continue;
           if ((_crossOf(sizes[i]) - line.cross).abs() < 0.01) continue;
-          final double m = _mainOf(sizes[i]);
-          final BoxConstraints c = _box(minMain: m, maxMain: m, minCross: line.cross, maxCross: line.cross);
+          final BoxConstraints prev = used[i];
+          final BoxConstraints c = pd.flex > 0
+              ? inner(
+                  pd,
+                  _horizontal ? prev.minWidth : prev.minHeight,
+                  _horizontal ? prev.maxWidth : prev.maxHeight,
+                  forceCross: line.cross,
+                )
+              : _box(minMain: 0, maxMain: _mainOf(sizes[i]), minCross: line.cross, maxCross: line.cross);
           used[i] = c;
           sizes[i] = layoutChild(child, c);
         }
