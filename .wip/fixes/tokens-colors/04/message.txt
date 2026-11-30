@@ -1,3 +1,0 @@
-Test KkMetrics.rowsHeight(0) on a box that refuses negative heights
-
-The widget test of rowsHeight ended by sizing a KkBox with the height of no rows and expecting no exception, but a KkBox fits a negative height into the constraints it is given, so that step passed with the old value of -8 as well. It also came after an expectation that already needs that height to be 0, so no box could have made it fail there. The step is now a test of its own that sizes a SizedBox, which throws on a negative height, after showing that it throws on the height the bare formula gave.

@@ -1,3 +1,0 @@
-Mix translucent colours premultiplied in kkMix
-
-kkMix stands for color-mix(in srgb) but interpolated the four channels on their own, which is the same thing only for opaque colours: mixing with a transparent colour darkened the other one toward black instead of fading it. The colours are now weighted by their alpha, as CSS does, and the amount is kept between 0 and 1. Mixes of opaque colours are bit for bit what they were.

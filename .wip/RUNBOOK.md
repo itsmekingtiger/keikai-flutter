@@ -29,7 +29,7 @@ mkdir -p /home/user/keikai && git archive origin/wip/review-state | tar -x -C /h
 O=/tmp/claude-0/-home-user/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad
 N=/tmp/claude-0/-home-user-keikai-flutter/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad
 mkdir -p $O $N/wf && mv /home/user/keikai/.wip $O/wip-copy
-cp -r $O/wip-copy/promote.py $O/wip-copy/wf $O/wip-copy/fixes $O/wip-copy/partial $O/
+cp -r $O/wip-copy/promote.py $O/wip-copy/wf $O/wip-copy/fixes $O/   # and wip-copy/partial if it exists
 cp $O/wip-copy/RUNBOOK.md $O/wip-copy/tools/*.py $N/ && cp $O/wip-copy/wf/keikai-f*.js $N/wf/
 mkdir -p /home/user/keikai-before && git archive b5e6461 | tar -x -C /home/user/keikai-before
 ```
@@ -67,20 +67,19 @@ Each group goes fix, attack (a second agent tries to break the fixes), repair. S
 (key `<workflow id>|<label>`), state of the stopped runs in `wf/stage_state_1127.json`.
 
 Landed on main (all three stages done): motion-core (14), scroll (6), flex (5 fixes, attack still owed),
-pressable (8), hud-readouts (10), theme-app (4), painting (15, goldens regenerated).
+pressable (8), hud-readouts (10), theme-app (4), painting (15), and on 11-30 effects (6), grid (6),
+hud-panel (13), ctl-plates (9), tokens-colors (4); goldens regenerated after each batch.
 
-Not landed, in WORK and in `$O/fixes`:
+Not landed, in WORK and in `$O/fixes` (state at 11-30 13:35 UTC, see section 11 for the running workflows):
 
 | group | files | snapshots | done | next |
 | --- | --- | --- | --- | --- |
-| effects | lib/src/motion/effects.dart | 01-06 | fix | attack, repair |
-| grid | lib/src/layout/grid.dart, layout sheet ruler | 01-02 | fix, attack (4 low problems) | repair; the stopped repair's unfinished work is in `$O/partial/grid-repair/` |
-| screen-split | lib/src/layout/screen.dart, split.dart | 01-10 | fix | attack, repair |
-| hud-panel | lib/src/hud/panel.dart, fill_column, hug, state_word, heading | 01-10 | fix, attack (1 medium, 3 low) | repair |
-| ctl-plates | lib/src/controls/badge, button, control_style, fab, icon_button, kbd, status_tag | 01-08 | fix | attack (a stopped attack's scratch test is in `$O/partial/attack-ctl-plates/`), repair |
+| screen-split | lib/src/layout/screen.dart, split.dart | 01-10 | fix | attack (running in fix-7a), repair |
+| hud-matrix-log | lib/src/hud/data_log.dart, ... | 01-02 so far | fix running in fix-7b | attack, repair |
+| ctl-choice | lib/src/controls/chip, radio, segmented | 01 so far | fix running in fix-7b | attack, repair |
 
-Not started: tokens-colors, text-frame, box-layers (foundation and layout), hud-matrix-log, hud-alarms,
-ctl-choice, ctl-slider, ctl-feedback. Owed: the attack of the five flex fixes that are on main.
+Not started: text-frame, box-layers (fix-7a lane 1), hud-alarms (fix-7b lane 1), ctl-slider, ctl-feedback
+(fix-7b lane 2). Owed: the attack of the five flex fixes that are on main (fix-7a lane 2, after screen-split).
 
 Not reviewed at all: inputs, shell, charts, diagram, table. The find scripts are ready: `N/wf/keikai-find-3.js`
 (inputs x4, shell x4), `keikai-find-4.js` (charts x4, diagram x4), `keikai-find-5.js` (table x3).
@@ -112,7 +111,7 @@ Not reviewed at all: inputs, shell, charts, diagram, table. The find scripts are
 ## 7. Canvas
 
 The Design canvas "Keikai Design Language" (link in the scheduled task's prompt and in the session summary) is at
-version 12. Its sources are in `N/canvas/project` (`canvas.json` plus one `*.dc.html` per artboard, each a single
+version 14 (11-30, after the grid, panel, plate and trace glow fixes). Its sources are in `N/canvas/project` (`canvas.json` plus one `*.dc.html` per artboard, each a single
 `<img src="/_blob/<id>">`). They are not on the wip branch: after a container loss read them back from the
 artifact (`action: list`, `scope: files`, then `action: read` with `paths`) and copy them to `N/canvas/project`. To refresh: upload the changed goldens as assets (`asset: true`, `file_paths`),
 put the new ids into the artboards, publish with `url`, `root: N/canvas`, `file_path: N/canvas/project/canvas.json`
@@ -174,3 +173,10 @@ made by `test/example/capture_test.dart` with `--update-goldens` and `tool/assem
   4. Small notes: KkMarquee's intrinsic width is 0; a glitch in flight plays on when motion is switched off;
      the root flash of KkGlitch is painted outside the slice; `KkPanel(code: '')` draws an empty code block;
      at fractional pixel ratios KkSplit panes, table columns and line patterns snap to logical pixels.
+- 13:31 UTC: pushed main = 2450738 (analyze clean, 2,370 tests pass). Canvas at version 13. WORK goldens equal
+  REPO's. `bash $N/wipsave.sh <groups with snapshots that are not on main> --push` rebuilt the wip branch
+  (c3d55a1: parents are the old branch head and main; tree = WORK + .wip); run it again after each landing.
+- 13:41 UTC: tokens-colors landed too (attack found one weak test, repaired): main = 86bf817, 2,376 tests pass,
+  charts sheet goldens regenerated, canvas at version 14.
+  5. One more small note for the follow-up group: KkBox takes a negative width or height silently
+     (lib/src/layout/box.dart:241), where SizedBox asserts; box-layers owns that file.

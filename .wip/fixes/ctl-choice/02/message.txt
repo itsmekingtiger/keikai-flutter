@@ -1,0 +1,3 @@
+Scroll to the option KkRadioGroup and KkSegmented move to by key
+
+Arrow, Home and End moved the focus, and with it the choice, with a bare requestFocus, so inside a scroll view the option a keyboard user had just chosen could lie outside the view, while Tab in the same view did reveal its target. The target is now shown on screen together with its focus ring. A view moves only as far as it has to, whichever edge the option is beyond, and one that may not be scrolled is left alone.
