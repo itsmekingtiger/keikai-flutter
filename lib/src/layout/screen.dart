@@ -374,6 +374,74 @@ class RenderKkScreen extends RenderBox
   double _widthFor(BoxConstraints c) =>
       c.hasBoundedWidth ? c.maxWidth : math.max(c.minWidth, _fallbackWidth.isFinite ? _fallbackWidth : 0);
 
+  // ── intrinsics ──────────────────────────────────────────────────────────
+  //
+  // The screen takes the width it is given and, with a height limit, that
+  // height. What it can say about itself is the room its regions need: the
+  // width at which none of them is squeezed, and the height they come to
+  // without a height limit.
+
+  /// The width the regions need beside and above each other in this [mode].
+  /// [of] asks a region for its width at a height.
+  double _intrinsicWidth(double height, double Function(RenderBox child, double height) of) {
+    final RenderBox? cmd = _region(KkScreenSlot.commandBar);
+    final RenderBox? nav = _region(KkScreenSlot.nav);
+    final RenderBox? body = _region(KkScreenSlot.body);
+    final RenderBox? side = _region(KkScreenSlot.side);
+    final RenderBox? foot = _region(KkScreenSlot.footer);
+    double at(RenderBox? child, double h) => child == null ? 0 : of(child, h);
+    // A region that fills the height between the bars is asked at that
+    // height. One in a stack has a height of its own, as the bars have.
+    const double own = double.infinity;
+    final double middle = math.max(
+      0,
+      height - (cmd?.getMinIntrinsicHeight(own) ?? 0) - (foot?.getMinIntrinsicHeight(own) ?? 0),
+    );
+    // Nav and side take their width first and the body gets what is left, so
+    // beside the body they count at their widest.
+    final double navW = nav?.getMaxIntrinsicWidth(middle) ?? 0;
+    final double regions = switch (_mode) {
+      KkScreenMode.expanded => navW + at(body, middle) + (side?.getMaxIntrinsicWidth(middle) ?? 0),
+      KkScreenMode.medium => navW + math.max(at(body, own), at(side, own)),
+      KkScreenMode.compact => math.max(at(body, own), math.max(at(side, own), at(nav, own))),
+    };
+    return math.max(regions, math.max(at(cmd, own), at(foot, own)));
+  }
+
+  /// The height the regions come to at [width] without a height limit.
+  /// [of] asks a region for its height at a width.
+  double _intrinsicHeight(double width, double Function(RenderBox child, double width) of) {
+    // The rules of the layout, with every region measured instead of laid out.
+    Size measure(RenderBox child, BoxConstraints c) {
+      // A region that is free to choose its width takes its widest.
+      final double w = c.hasTightWidth ? c.maxWidth : c.constrainWidth(child.getMaxIntrinsicWidth(double.infinity));
+      return Size(w, c.constrainHeight(of(child, w)));
+    }
+
+    // Without a width to go by the screen has its fallback width, as in the
+    // layout; with none of that either, every region has all the width it likes.
+    final double w = width.isFinite || !_fallbackWidth.isFinite || _fallbackWidth <= 0 ? width : _fallbackWidth;
+    return _arrange(BoxConstraints(minWidth: w, maxWidth: w), measure, place: false).height;
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      _intrinsicWidth(height, (RenderBox child, double h) => child.getMinIntrinsicWidth(h));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      _intrinsicWidth(height, (RenderBox child, double h) => child.getMaxIntrinsicWidth(h));
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      _intrinsicHeight(width, (RenderBox child, double w) => child.getMinIntrinsicHeight(w));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      _intrinsicHeight(width, (RenderBox child, double w) => child.getMaxIntrinsicHeight(w));
+
+  // ── layout ──────────────────────────────────────────────────────────────
+
   @override
   Size computeDryLayout(BoxConstraints constraints) {
     // With a height limit the screen takes all of it; no region has a say.

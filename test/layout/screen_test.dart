@@ -855,6 +855,130 @@ void main() {
       expect(rectOf(tester, 'body'), const Rect.fromLTWH(72, 48, 728, 300));
     });
 
+    testChecked('intrinsic heights are the height of the regions at a width, by the rules of the layout', (
+      WidgetTester tester,
+    ) async {
+      Widget raw(KkScreenMode mode) => _RawScreen(
+        mode: mode,
+        children: <Widget>[
+          _Region(slot: KkScreenSlot.body, child: box('body', null, 300)),
+          _Region(slot: KkScreenSlot.side, child: box('side', 200, 120)),
+          _Region(slot: KkScreenSlot.nav, child: box('nav', 72, 64)),
+          _Region(slot: KkScreenSlot.footer, child: box('foot', null, 32)),
+          _Region(slot: KkScreenSlot.commandBar, child: box('cmd', null, 48)),
+        ],
+      );
+      const Map<KkScreenMode, double> heights = <KkScreenMode, double>{
+        KkScreenMode.expanded: 380,
+        KkScreenMode.medium: 500,
+        KkScreenMode.compact: 564,
+      };
+      for (final MapEntry<KkScreenMode, double> e in heights.entries) {
+        await pumpRaw(tester, raw(e.key), size: const Size(1000, 600), loose: false);
+        final RenderKkScreen r = tester.renderObject<RenderKkScreen>(find.byType(_RawScreen));
+        expect(r.getMinIntrinsicHeight(1000), e.value, reason: '${e.key}');
+        expect(r.getMaxIntrinsicHeight(1000), e.value, reason: '${e.key}');
+        expect(r.getMaxIntrinsicHeight(double.infinity), e.value, reason: '${e.key}');
+        // A parent that sizes its child by them gets the height of the layout.
+        await pumpRaw(
+          tester,
+          SingleChildScrollView(child: IntrinsicHeight(child: raw(e.key))),
+          size: const Size(1000, 600),
+          loose: false,
+        );
+        expect(tester.takeException(), isNull, reason: '${e.key}');
+        expect(tester.getSize(find.byType(_RawScreen)), Size(1000, e.value), reason: '${e.key}');
+        expect(rectOf(tester, 'foot').bottom, e.value, reason: '${e.key}');
+      }
+    });
+
+    testChecked('intrinsic heights ask each region at the width it would get', (WidgetTester tester) async {
+      // Fourteen 10px glyphs that wrap at the spaces, beside a 72px nav.
+      Widget raw(KkScreenMode mode, {double fallbackWidth = 0}) => _RawScreen(
+        mode: mode,
+        fallbackWidth: fallbackWidth,
+        children: <Widget>[
+          _Region(
+            slot: KkScreenSlot.body,
+            child: Text('aaaa bbbb cccc', style: testStyle(10)),
+          ),
+          _Region(slot: KkScreenSlot.nav, child: box('nav', 72, 10)),
+        ],
+      );
+      await pumpRaw(tester, raw(KkScreenMode.expanded), size: const Size(1000, 600), loose: false);
+      RenderKkScreen r = tester.renderObject<RenderKkScreen>(find.byType(_RawScreen));
+      // 100px for the body: two lines. 50px: three.
+      expect(r.getMinIntrinsicHeight(172), 20);
+      expect(r.getMaxIntrinsicHeight(172), 20);
+      expect(r.getMinIntrinsicHeight(122), 30);
+      // No width to go by: everything on one line.
+      expect(r.getMinIntrinsicHeight(double.infinity), 10);
+      // Below 600 the nav is under the body, and both have the whole width.
+      await pumpRaw(tester, raw(KkScreenMode.compact), size: const Size(1000, 600), loose: false);
+      r = tester.renderObject<RenderKkScreen>(find.byType(_RawScreen));
+      expect(r.getMinIntrinsicHeight(100), 20 + 10);
+      // With a fallback width that is the width when there is none to go by.
+      await pumpRaw(
+        tester,
+        raw(KkScreenMode.expanded, fallbackWidth: 122),
+        size: const Size(1000, 600),
+        loose: false,
+      );
+      r = tester.renderObject<RenderKkScreen>(find.byType(_RawScreen));
+      expect(r.getMinIntrinsicHeight(double.infinity), 30);
+      expect(r.getDryLayout(const BoxConstraints()), const Size(122, 30));
+    });
+
+    testChecked('intrinsic widths are the room the regions need beside and above each other', (
+      WidgetTester tester,
+    ) async {
+      Widget raw(KkScreenMode mode) => _RawScreen(
+        mode: mode,
+        children: <Widget>[
+          _Region(slot: KkScreenSlot.body, child: box('body', 400, 300)),
+          _Region(slot: KkScreenSlot.side, child: box('side', 200, 120)),
+          _Region(slot: KkScreenSlot.nav, child: box('nav', 72, 64)),
+          _Region(slot: KkScreenSlot.footer, child: box('foot', 100, 32)),
+          _Region(slot: KkScreenSlot.commandBar, child: box('cmd', 450, 48)),
+        ],
+      );
+      const Map<KkScreenMode, double> widths = <KkScreenMode, double>{
+        // Nav, body and side in a row.
+        KkScreenMode.expanded: 72 + 400 + 200,
+        // The nav beside the wider of body and side.
+        KkScreenMode.medium: 72 + 400,
+        // One column: the widest of them all is the command bar.
+        KkScreenMode.compact: 450,
+      };
+      for (final MapEntry<KkScreenMode, double> e in widths.entries) {
+        await pumpRaw(tester, raw(e.key), size: const Size(1000, 600), loose: false);
+        final RenderKkScreen r = tester.renderObject<RenderKkScreen>(find.byType(_RawScreen));
+        expect(r.getMinIntrinsicWidth(double.infinity), e.value, reason: '${e.key}');
+        expect(r.getMaxIntrinsicWidth(double.infinity), e.value, reason: '${e.key}');
+        expect(r.getMaxIntrinsicWidth(600), e.value, reason: '${e.key}');
+        await pumpRaw(tester, IntrinsicWidth(child: raw(e.key)), size: const Size(1000, 600));
+        expect(tester.takeException(), isNull, reason: '${e.key}');
+        expect(tester.getSize(find.byType(_RawScreen)).width, e.value, reason: '${e.key}');
+      }
+      // A region that is as wide as it is tall, between a 48px and a 32px bar.
+      await pumpRaw(
+        tester,
+        _RawScreen(
+          mode: KkScreenMode.expanded,
+          children: <Widget>[
+            const _Region(slot: KkScreenSlot.body, child: KkAspect(ratio: 1)),
+            _Region(slot: KkScreenSlot.nav, child: box('nav', 72, 64)),
+            _Region(slot: KkScreenSlot.footer, child: box('foot', null, 32)),
+            _Region(slot: KkScreenSlot.commandBar, child: box('cmd', null, 48)),
+          ],
+        ),
+        size: const Size(1000, 600),
+        loose: false,
+      );
+      final RenderKkScreen r = tester.renderObject<RenderKkScreen>(find.byType(_RawScreen));
+      expect(r.getMinIntrinsicWidth(600), 72 + 520);
+    });
+
     testChecked('the render object alone: no width limit means the fallback width', (WidgetTester tester) async {
       Widget raw(double fallback) => UnconstrainedBox(
         alignment: Alignment.topLeft,
