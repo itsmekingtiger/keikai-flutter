@@ -784,6 +784,115 @@ void main() {
       await _settle(tester);
     });
 
+    testChecked('without a main-axis limit a key, a step or a drag changes nothing', (WidgetTester tester) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      final FocusNode node = FocusNode();
+      addTearDown(node.dispose);
+      final List<double> log = <double>[];
+      SemanticsNode slider() => tester.getSemantics(find.bySemanticsLabel('Split'));
+      // The same split with [maxWidth] to share out or with no limit, so that
+      // it keeps its state.
+      Widget build(double maxWidth) => OverflowBox(
+        alignment: Alignment.topLeft,
+        minWidth: 0,
+        maxWidth: maxWidth,
+        minHeight: 0,
+        maxHeight: 100,
+        child: KkSplit(focusNode: node, onChanged: log.add, first: box('a', 100, 40), second: box('b', 50, 60)),
+      );
+      await pumpRaw(tester, build(408));
+      expect(rectOf(tester, 'a').width, 200);
+      expect(slider().value, '50%');
+      expect(slider().increasedValue, '55%');
+      expect(slider().decreasedValue, '45%');
+      final RenderKkSplit r = tester.renderObject<RenderKkSplit>(find.byType(KkSplit));
+      expect(r.hasMainLimit, isTrue);
+      // No limit: each pane has its own width, and the divider is where that
+      // puts it. Asked for any other place the first pane stays as it is.
+      await pumpRaw(tester, build(double.infinity));
+      expect(rectOf(tester, 'a').width, 100);
+      expect(r.hasMainLimit, isFalse);
+      expect(r.clampFirst(0), 100);
+      expect(r.clampFirst(120), 100);
+      expect(r.clampFirst(double.infinity), 100);
+      // The slider says where the divider is and offers no other place.
+      expect(slider().value, '67%');
+      expect(slider().increasedValue, '67%');
+      expect(slider().decreasedValue, '67%');
+      node.requestFocus();
+      await tester.pump();
+      for (final LogicalKeyboardKey key in <LogicalKeyboardKey>[
+        LogicalKeyboardKey.arrowLeft,
+        LogicalKeyboardKey.arrowRight,
+        LogicalKeyboardKey.home,
+        LogicalKeyboardKey.end,
+      ]) {
+        await tester.sendKeyEvent(key);
+      }
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      tester.semantics.increase(find.semantics.byLabel('Split'));
+      tester.semantics.decrease(find.semantics.byLabel('Split'));
+      await tester.drag(_handle, const Offset(30, 0));
+      await tester.drag(_handle, const Offset(-30, 0));
+      await tester.pump();
+      await _settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'a').width, 100);
+      expect(log, isEmpty);
+      expect(slider().value, '67%');
+      expect(slider().increasedValue, '67%');
+      // With a width to share out again the divider is where it had been put.
+      await pumpRaw(tester, build(408));
+      expect(rectOf(tester, 'a').width, 200);
+      expect(slider().increasedValue, '55%');
+      expect(log, isEmpty);
+      // And from there it moves.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(rectOf(tester, 'a').width, 204);
+      expect(log, <double>[204 / 400]);
+      semantics.dispose();
+    });
+
+    testChecked('the slider stops offering steps when the split loses its main-axis limit and the divider stays', (
+      WidgetTester tester,
+    ) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      SemanticsNode slider() => tester.getSemantics(find.bySemanticsLabel('Split'));
+      // The same widget every time: nothing rebuilds the split, it is only
+      // laid out again. Two thirds of the 150px to share are the 100px that
+      // the first pane has by itself.
+      final KkSplit split = KkSplit(initialRatio: 2 / 3, first: box('a', 100, 40), second: box('b', 50, 60));
+      Widget build(double maxWidth) => OverflowBox(
+        alignment: Alignment.topLeft,
+        minWidth: 0,
+        maxWidth: maxWidth,
+        minHeight: 0,
+        maxHeight: 100,
+        child: split,
+      );
+      await pumpRaw(tester, build(158));
+      expect(rectOf(tester, 'a').width, 100);
+      expect(slider().value, '67%');
+      // The second pane keeps 48 of the 150, and five percent less is 92.5px.
+      expect(slider().increasedValue, '68%');
+      expect(slider().decreasedValue, '62%');
+      // Without the limit the divider is at the same place, and has no other.
+      await pumpRaw(tester, build(double.infinity));
+      expect(rectOf(tester, 'a').width, 100);
+      expect(tester.getRect(_handle), const Rect.fromLTWH(100, 0, 8, 100));
+      expect(slider().value, '67%');
+      expect(slider().increasedValue, '67%');
+      expect(slider().decreasedValue, '67%');
+      // And back.
+      await pumpRaw(tester, build(158));
+      expect(slider().increasedValue, '68%');
+      expect(slider().decreasedValue, '62%');
+      semantics.dispose();
+    });
+
     testChecked('a vertical split uses up and down', (WidgetTester tester) async {
       final FocusNode node = FocusNode();
       addTearDown(node.dispose);

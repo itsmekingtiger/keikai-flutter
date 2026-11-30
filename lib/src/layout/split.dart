@@ -33,7 +33,9 @@ import '../widgets/pressable.dart';
 /// [axis].
 ///
 /// The split needs a limit along [axis] to have something to share out;
-/// without one each pane takes its own size and the handle does not move.
+/// without one each pane takes its own size and the handle does not move:
+/// keys, drags and the steps of the slider leave the share as it is, and the
+/// slider offers no other position.
 class KkSplit extends StatefulWidget {
   const KkSplit({
     super.key,
@@ -136,7 +138,9 @@ class _KkSplitState extends State<KkSplit> {
 
   void _setExtent(double extent) {
     final RenderKkSplit? r = _render;
-    if (r == null || r.available <= 0) return;
+    // Without a limit along the axis each pane has its own extent, and the
+    // divider cannot be put anywhere else.
+    if (r == null || !r.hasMainLimit || r.available <= 0) return;
     final double next = r.clampFirst(extent);
     // Where the divider cannot follow, nothing has changed: the share stays
     // what it was, for the day there is room again, and no one is told.
@@ -249,7 +253,9 @@ class _KkSplitState extends State<KkSplit> {
           // With nothing to share out there is no position to speak of.
           String percent(double extent) => '${((at.available > 0 ? extent / at.available : _ratio) * 100).round()}%';
           // Five percent of the space from here, as far as the divider can go.
-          double step(double points) => r == null ? at.first : r.clampFirst(at.first + points * at.available);
+          // Without a limit along the axis that is nowhere.
+          double step(double points) =>
+              r == null || !at.hasMainLimit ? at.first : r.clampFirst(at.first + points * at.available);
           // The semantics node is outside the focus node, so that "focusable"
           // and "focused" land on the slider itself.
           return Semantics(
@@ -328,17 +334,19 @@ class _KkSplitHandlePainter extends CustomPainter {
 class KkSplitParentData extends ContainerBoxParentData<RenderBox> {}
 
 /// What a [RenderKkSplit] lays its handle out with: the exact size of the
-/// handle, and where the divider is.
+/// handle, where the divider is, and whether it can be anywhere else.
 ///
 /// A handle that says where the divider is (the slider semantics) is built
-/// from these with a `LayoutBuilder`. They differ when the position does, so
-/// that handle is built again whenever the divider has moved.
+/// from these with a `LayoutBuilder`. They differ when the position does, and
+/// when the split gains or loses the limit it needs to move the divider, so
+/// that handle is built again whenever what it says has changed.
 class _KkSplitHandleConstraints extends BoxConstraints {
   const _KkSplitHandleConstraints({
     required double width,
     required double height,
     required this.first,
     required this.available,
+    required this.hasMainLimit,
   }) : super.tightFor(width: width, height: height);
 
   /// Main-axis extent of the first pane.
@@ -347,12 +355,20 @@ class _KkSplitHandleConstraints extends BoxConstraints {
   /// Main-axis space the two panes share.
   final double available;
 
-  @override
-  bool operator ==(Object other) =>
-      super == other && other is _KkSplitHandleConstraints && other.first == first && other.available == available;
+  /// Whether the split has a limit along its axis. Without one each pane has
+  /// its own extent and the divider cannot be moved.
+  final bool hasMainLimit;
 
   @override
-  int get hashCode => Object.hash(super.hashCode, first, available);
+  bool operator ==(Object other) =>
+      super == other &&
+      other is _KkSplitHandleConstraints &&
+      other.first == first &&
+      other.available == available &&
+      other.hasMainLimit == hasMainLimit;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, first, available, hasMainLimit);
 }
 
 class _KkSplitLayout extends MultiChildRenderObjectWidget {
@@ -454,9 +470,16 @@ class RenderKkSplit extends RenderBox
   double get firstExtent => _firstExtent;
   double _firstExtent = 0;
 
+  /// Whether the last layout had a limit along [axis], and with it a space to
+  /// share out. Without one each pane has its own extent, and the divider is
+  /// where that puts it whatever [ratio] says.
+  bool get hasMainLimit => _hasMainLimit;
+  bool _hasMainLimit = true;
+
   /// The extent the first pane takes when it is asked to be [extent] long: on
-  /// a whole pixel, and limited so that both panes keep their minimum.
-  double clampFirst(double extent) => _clampFirst(extent, _available);
+  /// a whole pixel, and limited so that both panes keep their minimum. Without
+  /// a limit along [axis] that is the extent it has, whatever is asked.
+  double clampFirst(double extent) => _hasMainLimit ? _clampFirst(extent, _available) : _firstExtent;
 
   double _clampFirst(double extent, double available) {
     final double lo = math.min(_minFirst, available);
@@ -586,6 +609,7 @@ class RenderKkSplit extends RenderBox
     size = r.size;
     _available = r.available;
     _firstExtent = r.first;
+    _hasMainLimit = (_horizontal ? constraints.maxWidth : constraints.maxHeight).isFinite;
     final RenderBox? a = _first;
     final RenderBox? b = _second;
     final RenderBox? handle = _handle;
@@ -597,6 +621,7 @@ class RenderKkSplit extends RenderBox
           height: _horizontal ? r.cross : r.handle,
           first: r.first,
           available: r.available,
+          hasMainLimit: _hasMainLimit,
         ),
       );
       (handle.parentData! as KkSplitParentData).offset = _horizontal ? Offset(r.first, 0) : Offset(0, r.first);
