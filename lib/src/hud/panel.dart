@@ -277,6 +277,9 @@ class _KkPanelState extends State<KkPanel> {
       edges: quiet ? KkEdges(bottom: KkSide(c.line, width: m.stroke1)) : null,
       child: KkRow(
         cross: KkCrossAlign.stretch,
+        // Code, meta, toggle and hazard keep their widths. What a narrow panel
+        // has no room for is cut off at the band, not painted beside it.
+        clip: Clip.hardEdge,
         children: <Widget>[
           if (code != null)
             KkSurface(

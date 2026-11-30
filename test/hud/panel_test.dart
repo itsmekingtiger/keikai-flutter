@@ -181,6 +181,60 @@ void main() {
       expect(tester.getSize(find.byType(KkPanel)).width, 180);
     });
 
+    testWidgets('a head too narrow for its parts cuts them off at its edge', (WidgetTester tester) async {
+      const KkColors c = KkColors.standby;
+      // What is painted beside the panel, level with its head.
+      Future<List<Color>> beside(KkPanel panel) async {
+        await pumpKk(
+          tester,
+          RepaintBoundary(
+            key: _shot,
+            child: KkBox(
+              width: 400,
+              height: 120,
+              fill: c.bg000,
+              alignment: Alignment.topLeft,
+              child: KkBox(width: 168, child: panel),
+            ),
+          ),
+        );
+        final Rect rect = tester.getRect(find.byType(KkPanel));
+        final Color Function(Offset at) seen = await _shoot(tester);
+        return <Color>[
+          for (double y = rect.top; y < rect.top + 34; y++)
+            for (double x = rect.right; x < 400; x++) seen(Offset(x, y)),
+        ];
+      }
+
+      for (final KkPanelVariant variant in KkPanelVariant.values) {
+        for (final KkLevel? level in <KkLevel?>[null, KkLevel.critical]) {
+          final List<Color> full = await beside(
+            KkPanel(
+              code: 'SEC-04',
+              cjk: '冷却',
+              en: 'coolant',
+              meta: '14:02:31Z',
+              variant: variant,
+              level: level,
+              collapsible: true,
+              child: _content(),
+            ),
+          );
+          // Code, meta, toggle and hazard keep their widths: 78 + 99 + 32 (+ 48) in 166.
+          expect(tester.getRect(find.bySemanticsLabel('Collapse panel')).right, greaterThan(168));
+          // The same frame and glow around a head with room to spare.
+          final List<Color> bare = await beside(
+            KkPanel(code: 'SEC-04', variant: variant, level: level, child: _content()),
+          );
+          int spilled = 0;
+          for (int i = 0; i < full.length; i++) {
+            if (full[i] != bare[i]) spilled++;
+          }
+          expect(spilled, 0, reason: 'pixels of the head beside a $variant panel at $level');
+        }
+      }
+    });
+
     testWidgets('survives being tiny', (WidgetTester tester) async {
       await pumpKk(
         tester,
