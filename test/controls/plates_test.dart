@@ -7,6 +7,7 @@ import 'package:keikai/keikai.dart';
 
 import '../layout/layout_util.dart';
 import '../support/harness.dart';
+import 'util.dart';
 
 const Key _shot = ValueKey<String>('shot');
 
@@ -315,6 +316,197 @@ void main() {
       expect(plate(), same(plain));
       await tester.pumpWidget(kkHarness(button(trigger: 0, badge: false)));
       expect(plate(), same(plain));
+    });
+  });
+
+  group('KkButton stays a control while it is loading', () {
+    /// A button that goes busy when it is pressed, under another button.
+    Widget engage({required ValueNotifier<bool> loading, required FocusNode node, required VoidCallback onPressed}) {
+      return ValueListenableBuilder<bool>(
+        valueListenable: loading,
+        builder: (BuildContext context, bool busy, Widget? child) => KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          gap: 8,
+          children: <Widget>[
+            KkButton(label: 'first', onPressed: () {}),
+            KkButton(
+              label: 'engage',
+              focusNode: node,
+              loading: busy,
+              onPressed: () {
+                onPressed();
+                loading.value = true;
+              },
+            ),
+          ],
+        ),
+      );
+    }
+
+    Finder button() => find.widgetWithText(KkButton, 'ENGAGE');
+
+    testWidgets('it keeps the keyboard focus and the ring when it goes busy and when it is done', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<bool> loading = ValueNotifier<bool>(false);
+      addTearDown(loading.dispose);
+      final FocusNode node = FocusNode();
+      addTearDown(node.dispose);
+      int presses = 0;
+      await pumpKk(tester, engage(loading: loading, node: node, onPressed: () => presses++));
+      node.requestFocus();
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump();
+      expect(presses, 1);
+      expect(tester.widget<KkButton>(button()).loading, isTrue);
+      expect(node.hasPrimaryFocus, isTrue, reason: 'the focus is on ${FocusManager.instance.primaryFocus}');
+      expect(ringOf(tester, button()).visible, isTrue);
+
+      // The keys are swallowed while it is busy.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(presses, 1);
+
+      loading.value = false;
+      await tester.pump();
+      await tester.pump();
+      expect(node.hasPrimaryFocus, isTrue, reason: 'the focus is on ${FocusManager.instance.primaryFocus}');
+      expect(ringOf(tester, button()).visible, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(presses, 2);
+    });
+
+    testWidgets('it stays a Tab stop and takes autofocus', (WidgetTester tester) async {
+      final FocusNode node = FocusNode();
+      addTearDown(node.dispose);
+      await pumpKk(
+        tester,
+        KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          children: <Widget>[
+            KkButton(label: 'first', autofocus: true, onPressed: () {}),
+            KkButton(label: 'engage', focusNode: node, loading: true, onPressed: () {}),
+          ],
+        ),
+      );
+      await tester.pump();
+      expect(node.hasPrimaryFocus, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(node.hasPrimaryFocus, isTrue);
+      expect(ringOf(tester, button()).visible, isTrue);
+
+      await pumpKk(tester, KkButton(label: 'engage', autofocus: true, loading: true, onLongPress: () {}));
+      await tester.pump();
+      expect(Focus.of(tester.element(find.text('ENGAGE'))).hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('the pointer changes nothing while it is busy', (WidgetTester tester) async {
+      int presses = 0;
+      int holds = 0;
+      await pumpKk(
+        tester,
+        KkButton(label: 'engage', loading: true, onPressed: () => presses++, onLongPress: () => holds++),
+        padding: const EdgeInsets.all(20),
+      );
+      final double rest = tester.getTopLeft(find.byType(KkSurface)).dy;
+      await hoverOn(tester, find.byType(KkButton));
+      expect(surfaceOf(tester, find.byType(KkButton)).fill, c.bg100, reason: 'no hover fill');
+
+      final TestGesture press = await tester.startGesture(tester.getCenter(find.byType(KkButton)));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.getTopLeft(find.byType(KkSurface)).dy, rest, reason: 'no pressed shift');
+      await press.up();
+      await tester.pump();
+      await tester.longPress(find.byType(KkButton));
+      await tester.pump();
+      expect(presses, 0);
+      expect(holds, 0);
+      expect(surfaceOf(tester, find.byType(KkButton)).edge, c.signal, reason: 'the live look');
+    });
+
+    testWidgets('screen readers hear a button that is busy, not one that is disabled', (WidgetTester tester) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      final ValueNotifier<bool> loading = ValueNotifier<bool>(false);
+      addTearDown(loading.dispose);
+      final FocusNode node = FocusNode();
+      addTearDown(node.dispose);
+      await pumpKk(tester, engage(loading: loading, node: node, onPressed: () {}));
+      node.requestFocus();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        tester.getSemantics(find.text('ENGAGE')),
+        isSemantics(
+          label: 'ENGAGE',
+          value: '',
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          isFocused: true,
+        ),
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump();
+      expect(
+        tester.getSemantics(find.text('ENGAGE')),
+        isSemantics(
+          label: 'ENGAGE',
+          value: 'Loading',
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          isFocusable: true,
+          isFocused: true,
+        ),
+      );
+
+      // The word can be put in the language of the app, and a semantic label
+      // still replaces the visible text.
+      await pumpKk(
+        tester,
+        KkButton(
+          icon: KkIcons.download,
+          loading: true,
+          loadingLabel: '読込中',
+          semanticLabel: 'Download log',
+          onPressed: () {},
+        ),
+      );
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Download log')),
+        isSemantics(label: 'Download log', value: '読込中', isButton: true, hasEnabledState: true, isEnabled: true),
+      );
+      await pumpKk(tester, KkButton(icon: KkIcons.download, semanticLabel: 'Download log', onPressed: () {}));
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Download log')),
+        isSemantics(label: 'Download log', value: '', isButton: true, hasTapAction: true, isEnabled: true),
+      );
+      handle.dispose();
+    });
+
+    testWidgets('a disabled button is not busy', (WidgetTester tester) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      final FocusNode node = FocusNode();
+      addTearDown(node.dispose);
+      await pumpKk(tester, KkButton(label: 'engage', focusNode: node, loading: true));
+      node.requestFocus();
+      await tester.pump();
+      expect(node.hasFocus, isFalse);
+      expect(surfaceOf(tester, find.byType(KkButton)).edge, c.offline);
+      expect(
+        tester.getSemantics(find.text('ENGAGE')),
+        isSemantics(label: 'ENGAGE', value: '', isButton: true, hasEnabledState: true, isEnabled: false),
+      );
+      handle.dispose();
     });
   });
 }

@@ -64,6 +64,7 @@ class KkButton extends StatelessWidget {
     this.size = KkButtonSize.md,
     this.enabled = true,
     this.loading = false,
+    this.loadingLabel = 'Loading',
     this.expand = false,
     this.style,
     this.iconSize = 16,
@@ -97,9 +98,14 @@ class KkButton extends StatelessWidget {
   final KkButtonSize size;
   final bool enabled;
 
-  /// Busy: a bar scans along the bottom edge and presses are ignored, but
-  /// the button keeps its look.
+  /// Busy: a bar scans along the bottom edge and presses are ignored. The
+  /// button keeps its look, its keyboard focus and its place in the Tab order;
+  /// hovering over it or pressing it shows nothing until it is done.
   final bool loading;
+
+  /// What screen readers say with the button's name while it is [loading].
+  /// An empty string says nothing.
+  final String loadingLabel;
 
   /// Fill the available width, with the content centred.
   final bool expand;
@@ -114,6 +120,9 @@ class KkButton extends StatelessWidget {
   final String? semanticLabel;
 
   bool get _live => enabled && (onPressed != null || onLongPress != null);
+
+  /// Stands in for the callbacks of a busy button.
+  static void _swallow() {}
 
   ({Color edge, Color fill, Color ink, KkGlow? glow}) _look(KkColors c, KkStates s) {
     if (!_live) return (edge: c.offline, fill: c.bg100, ink: c.inkFaint, glow: null);
@@ -168,16 +177,22 @@ class KkButton extends StatelessWidget {
     };
     final bool busy = loading && _live;
     return KkPressable(
-      onPressed: busy ? null : onPressed,
-      onLongPress: busy ? null : onLongPress,
+      // A busy button is still a control. Without callbacks it would be a
+      // disabled one, which cannot hold the keyboard focus: the focus would
+      // fall to the page and never come back. So the press is swallowed
+      // instead.
+      onPressed: busy && onPressed != null ? _swallow : onPressed,
+      onLongPress: busy && onLongPress != null ? _swallow : onLongPress,
       enabled: enabled,
       focusNode: focusNode,
       autofocus: autofocus,
       cursor: busy ? SystemMouseCursors.progress : null,
       semanticLabel: semanticLabel,
-      excludeSemantics: semanticLabel != null,
       builder: (BuildContext context, KkStates raw) {
-        final KkStates s = KkStateOverride.resolve(context, raw);
+        final KkStates live = KkStateOverride.resolve(context, raw);
+        // There is nothing to press while busy, so the pointer shows nothing.
+        // The focus does.
+        final KkStates s = busy ? KkStates(focused: live.focused) : live;
         final ({Color edge, Color fill, Color ink, KkGlow? glow}) look = _look(c, s);
         final Color ink = look.ink;
         final KkIconData? lead = icon;
@@ -238,20 +253,26 @@ class KkButton extends StatelessWidget {
             ),
           );
         }
-        return Transform.translate(
-          offset: Offset(0, s.pressed ? 1 : 0),
-          child: KkFocusRing(
-            visible: s.focused,
-            offset: 2,
-            width: m.stroke2,
-            child: KkPlate(
-              shape: KkShape.plate(m.chamferMd),
-              edge: look.edge,
-              fill: look.fill,
-              edgeWidth: m.stroke1,
-              glow: look.glow,
-              clip: busy,
-              child: box,
+        return Semantics(
+          // Said with the name of the button, whether that is its visible
+          // text or the semantic label that replaces it.
+          value: busy && loadingLabel.isNotEmpty ? loadingLabel : null,
+          excludeSemantics: semanticLabel != null,
+          child: Transform.translate(
+            offset: Offset(0, s.pressed ? 1 : 0),
+            child: KkFocusRing(
+              visible: s.focused,
+              offset: 2,
+              width: m.stroke2,
+              child: KkPlate(
+                shape: KkShape.plate(m.chamferMd),
+                edge: look.edge,
+                fill: look.fill,
+                edgeWidth: m.stroke1,
+                glow: look.glow,
+                clip: busy,
+                child: box,
+              ),
             ),
           ),
         );
