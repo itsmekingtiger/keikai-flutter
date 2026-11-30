@@ -112,6 +112,9 @@ class KkPanel extends StatefulWidget {
   final bool scrollBody;
 
   /// Show a toggle in the head that hides the body and the spine.
+  ///
+  /// A hidden body stays in the tree and keeps its State: what runs by itself
+  /// in it, such as a countdown, runs on.
   final bool collapsible;
 
   /// Whether the body is hidden. When null the panel keeps this state itself.
@@ -200,7 +203,7 @@ class _KkPanelState extends State<KkPanel> {
     Widget? body;
     final Widget? child = widget.child;
     final bool collapsed = _isCollapsed;
-    if (child != null && !collapsed) {
+    if (child != null) {
       final String? spine = widget.spine;
       final EdgeInsets pad = widget.flush ? EdgeInsets.zero : (widget.padding ?? EdgeInsets.all(m.space4));
       Widget content = widget.scrollBody ? KkScroll(padding: pad, child: child) : KkBox(padding: pad, child: child);
@@ -224,14 +227,20 @@ class _KkPanelState extends State<KkPanel> {
         ],
       );
       if (widget.boot) {
-        // After the first toggle the body comes back at once, without waiting
-        // for its place in the boot sequence.
+        // The body flickers on again each time it comes back. After the first
+        // toggle it does so at once, without waiting for its place in the
+        // boot sequence.
         body = KkFlicker(
           delay: _toggled ? Duration.zero : const Duration(milliseconds: 300),
           stagger: !_toggled,
+          trigger: collapsed,
           child: body,
         );
       }
+      // A collapsed body is hidden, not removed: it takes no room, is not
+      // painted, hit, read or focused and its animations rest, but its State
+      // is kept, so a countdown in it counts on and a list stays scrolled.
+      body = Visibility(visible: !collapsed, maintainState: true, child: body);
     }
 
     Widget panel = KkBox(

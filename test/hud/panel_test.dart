@@ -471,6 +471,176 @@ void main() {
       expect(find.bySemanticsLabel('Collapse panel'), findsNothing);
     });
 
+    testWidgets('a collapsed body stays in the tree and keeps its State', (WidgetTester tester) async {
+      final List<String> log = <String>[];
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 300,
+          child: KkPanel(cjk: '補助電源', spine: '補助', collapsible: true, child: _Probe(log)),
+        ),
+      );
+      for (int i = 0; i < 2; i++) {
+        await tester.tap(find.bySemanticsLabel('Collapse panel'));
+        await tester.pump();
+        // Hidden, with no room of its own.
+        expect(find.byType(_Probe), findsNothing);
+        expect(find.byType(_Probe, skipOffstage: false), findsOneWidget);
+        expect(tester.getSize(find.byType(KkPanel)).height, 34);
+        await tester.tap(find.bySemanticsLabel('Expand panel'));
+        await tester.pump();
+        expect(find.byType(_Probe), findsOneWidget);
+      }
+      expect(log, <String>['init']);
+
+      // A panel that starts collapsed has its body from the start.
+      final List<String> folded = <String>[];
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 300,
+          height: 200,
+          child: KkPanel(
+            key: const ValueKey<String>('folded'),
+            cjk: '排気',
+            collapsible: true,
+            initiallyCollapsed: true,
+            child: _Probe(folded),
+          ),
+        ),
+      );
+      expect(folded, <String>['init']);
+      expect(find.byType(_Probe), findsNothing);
+      expect(tester.getSize(find.byType(KkPanel)).height, 200);
+      await tester.tap(find.bySemanticsLabel('Expand panel'));
+      await tester.pump();
+      expect(find.byType(_Probe), findsOneWidget);
+      expect(folded, <String>['init']);
+    });
+
+    testWidgets('a countdown in a collapsed body keeps counting', (WidgetTester tester) async {
+      final KkTimerController timer = KkTimerController();
+      addTearDown(timer.dispose);
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 400,
+          child: KkPanel(
+            cjk: '発進',
+            collapsible: true,
+            child: KkTimer.countdown(from: const Duration(minutes: 10), controller: timer),
+          ),
+        ),
+        motion: true,
+      );
+      await tester.pump(const Duration(minutes: 1));
+      expect(timer.elapsed, const Duration(minutes: 1));
+
+      await tester.tap(find.bySemanticsLabel('Collapse panel'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 30));
+      expect(timer.isRunning, isTrue);
+      // Out of sight the time is counted in tenths of a second.
+      expect(timer.elapsed.inMilliseconds, inInclusiveRange(89900, 90100));
+
+      await tester.tap(find.bySemanticsLabel('Expand panel'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(timer.elapsed.inMilliseconds, inInclusiveRange(90900, 91100));
+      expect(find.textContaining('08:2'), findsOneWidget);
+      // The running clock of the app stops with the tree.
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('nothing in a collapsed body takes the focus or is read', (WidgetTester tester) async {
+      final FocusNode node = FocusNode();
+      addTearDown(node.dispose);
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 300,
+          child: KkPanel(
+            cjk: '補助電源',
+            collapsible: true,
+            child: Focus(focusNode: node, child: const KkText('보조 펌프 대기')),
+          ),
+        ),
+      );
+      List<String> read() {
+        final List<String> labels = <String>[];
+        void visit(SemanticsNode node) {
+          if (node.label.isNotEmpty) labels.add(node.label);
+          node.visitChildren((SemanticsNode child) {
+            visit(child);
+            return true;
+          });
+        }
+
+        visit(tester.getSemantics(find.byType(KkPanel)));
+        return labels;
+      }
+
+      node.requestFocus();
+      await tester.pump();
+      expect(node.hasFocus, isTrue);
+      expect(read().join(' '), contains('보조 펌프 대기'));
+
+      await tester.tap(find.bySemanticsLabel('Collapse panel'));
+      await tester.pump();
+      expect(node.hasFocus, isFalse, reason: 'the focus does not stay on what is hidden');
+      node.requestFocus();
+      await tester.pump();
+      expect(node.hasFocus, isFalse);
+      expect(read().join(' '), isNot(contains('보조 펌프 대기')));
+      // A key press goes to the toggle, not into the body.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(node.hasFocus, isFalse);
+
+      await tester.tap(find.bySemanticsLabel('Expand panel'));
+      await tester.pump();
+      node.requestFocus();
+      await tester.pump();
+      expect(node.hasFocus, isTrue);
+    });
+
+    testWidgets('a body that comes back flickers on at once', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 280,
+          child: KkPanel(cjk: '電源', collapsible: true, child: _content()),
+        ),
+        motion: true,
+        size: const Size(280, 200),
+      );
+      double opacity() => tester
+          .widget<FadeTransition>(
+            find.ancestor(of: find.byKey(_body, skipOffstage: false), matching: find.byType(FadeTransition)).first,
+          )
+          .opacity
+          .value;
+      await tester.pump(const Duration(seconds: 2));
+      expect(opacity(), 1);
+
+      await tester.tap(find.bySemanticsLabel('Collapse panel'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.byKey(_body), findsNothing);
+
+      await tester.tap(find.bySemanticsLabel('Expand panel'));
+      await tester.pump();
+      expect(find.byKey(_body), findsOneWidget);
+      expect(opacity(), 0);
+      // No 0.3s wait for its place in the boot sequence: at 0.15s of 0.5s the
+      // flicker is at its second keyframe, 10%.
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(opacity(), closeTo(0.1, 1e-9));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(opacity(), 1);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('the toggle works from the keyboard', (WidgetTester tester) async {
       final List<bool> calls = <bool>[];
       await pumpKk(
