@@ -465,6 +465,102 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testChecked('segments that gave way are laid out again when their content changes', (WidgetTester tester) async {
+      Widget build(List<String> labels, {double scale = 1, bool lamp = true, Key? key}) => Builder(
+        builder: (BuildContext context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+          child: KkBox(
+            width: 300,
+            alignment: Alignment.topLeft,
+            child: KkSegmented<int>(
+              key: key,
+              segments: <KkSegment<int>>[
+                for (int i = 0; i < labels.length; i++) KkSegment<int>(value: i, label: labels[i]),
+              ],
+              value: 0,
+              lamp: lamp,
+              onChanged: (int v) {},
+            ),
+          ),
+        ),
+      );
+      // The frame of the control and then each of its segments.
+      List<Rect> rects(List<String> labels) => <Rect>[
+        tester.getRect(find.byType(KkSegmented<int>)),
+        for (final String label in labels)
+          tester.getRect(find.ancestor(of: find.text(label.toUpperCase()), matching: find.byType(KkBox)).first),
+      ];
+      bool whole(String label) {
+        final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text(label.toUpperCase()));
+        return text.size.width == text.getMaxIntrinsicWidth(double.infinity);
+      }
+
+      // Turns the control [from] into the one that [to] builds, in the same tree, and compares what comes of it
+      // with that control laid out for the first time, under a new key.
+      Future<void> change(
+        Widget from,
+        Widget Function(Key? key) to,
+        List<String> labels, {
+        required String reason,
+      }) async {
+        await pumpKk(tester, from);
+        await tester.pumpWidget(kkHarness(to(null)));
+        final List<Rect> changed = rects(labels);
+        await tester.pumpWidget(kkHarness(to(UniqueKey())));
+        expect(changed, rects(labels), reason: reason);
+      }
+
+      // Two long labels share the width, each held to half of it. One of them becomes short: it takes what it
+      // needs now, and the other one, which was cut, is whole.
+      const List<String> long = <String>['first long label alpha', 'second long label beta'];
+      const List<String> short = <String>['a', 'second long label beta'];
+      await pumpKk(tester, build(long));
+      expect(rects(long)[1].width, moreOrLessEquals(149, epsilon: 0.01));
+      expect(whole(long[1]), isFalse);
+      await change(build(long), (Key? key) => build(short, key: key), short, reason: 'a label became short');
+      expect(whole(short[1]), isTrue);
+      expect(rects(short)[0].width, lessThan(300), reason: 'the control fits now');
+      // And long again, in a control that had room for all of it before.
+      await change(build(short), (Key? key) => build(long, key: key), long, reason: 'a label became long');
+      expect(whole(long[1]), isFalse);
+
+      // All the labels change at once, and the control no longer needs the whole width.
+      const List<String> words = <String>['betriebsbereit', 'alarmzustand', 'uebungsbetrieb'];
+      const List<String> codes = <String>['ready', 'alert', 'drill'];
+      await change(build(words), (Key? key) => build(codes, key: key), codes, reason: 'every label became short');
+      expect(rects(codes)[0].width, lessThan(300));
+
+      // Not the words change but the size they are set in.
+      const List<String> states = <String>['nominal', 'trouble', 'offline'];
+      await change(
+        build(states, scale: 1.6),
+        (Key? key) => build(states, key: key),
+        states,
+        reason: 'the text became smaller',
+      );
+      expect(states.every(whole), isTrue);
+      await change(
+        build(states),
+        (Key? key) => build(states, scale: 1.6, key: key),
+        states,
+        reason: 'the text became larger',
+      );
+      expect(states.any(whole), isFalse);
+
+      // Nor the text at all: without their lamps the segments are narrower, and all four fit.
+      const List<String> four = <String>['nominal', 'trouble', 'offline', 'standby'];
+      await pumpKk(tester, build(four));
+      expect(four.any(whole), isFalse);
+      await change(
+        build(four),
+        (Key? key) => build(four, lamp: false, key: key),
+        four,
+        reason: 'the lamps were taken out',
+      );
+      expect(four.every(whole), isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
     testChecked('expand: the shares stay equal when the labels need more, and the labels give way', (
       WidgetTester tester,
     ) async {

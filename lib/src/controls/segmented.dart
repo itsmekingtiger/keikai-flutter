@@ -447,63 +447,84 @@ class _RenderSegmentRow extends RenderBox
     return double.infinity;
   }
 
-  ({Size size, List<BoxConstraints> given}) _layout(BoxConstraints constraints, ChildLayouter layoutChild) {
+  /// The constraints each segment is laid out with under [constraints], in
+  /// the order of the children.
+  ///
+  /// To find them the segments are asked how large they would be. They are
+  /// not laid out to see: only the last layout of a child counts for the
+  /// framework, and a segment that was measured and then held to a fixed size
+  /// would keep it to itself when its content changes. The row would go on
+  /// with the widths it worked out for the old content. A segment that was
+  /// asked tells the row, whatever it is laid out with afterwards.
+  List<BoxConstraints> _plan(BoxConstraints constraints) {
     final List<RenderBox> children = getChildrenAsList();
     final int count = children.length;
+    if (count == 0) return const <BoxConstraints>[];
     final double available = constraints.maxWidth;
-    final List<Size> sizes = List<Size>.filled(count, Size.zero);
-    final List<BoxConstraints> given = List<BoxConstraints>.filled(count, const BoxConstraints());
-    void lay(int i, double minWidth, double maxWidth, double? height) {
-      given[i] = BoxConstraints(
-        minWidth: minWidth,
-        maxWidth: maxWidth,
-        minHeight: height ?? 0,
-        maxHeight: height ?? constraints.maxHeight,
-      );
-      sizes[i] = layoutChild(children[i], given[i]);
-    }
-
     // A height the parent fixes is the height of every segment. Otherwise
     // each one says how tall it is, and the others follow the tallest below.
     final double? fixed = constraints.hasTightHeight ? constraints.maxHeight : null;
-    final bool shares = _expand && available.isFinite;
-    if (shares) {
-      for (int i = 0; i < count; i++) {
-        lay(i, available / count, available / count, fixed);
-      }
-    } else {
-      double needed = 0;
-      for (int i = 0; i < count; i++) {
-        lay(i, 0, double.infinity, fixed);
-        needed += sizes[i].width;
-      }
-      if (needed > available + _slack) {
-        final double limit = _limit(<double>[for (final Size size in sizes) size.width], available);
-        for (int i = 0; i < count; i++) {
-          if (sizes[i].width > limit) lay(i, limit, limit, fixed);
-        }
-      }
-    }
+    BoxConstraints between(double minWidth, double maxWidth) => BoxConstraints(
+      minWidth: minWidth,
+      maxWidth: maxWidth,
+      minHeight: fixed ?? 0,
+      maxHeight: fixed ?? constraints.maxHeight,
+    );
 
+    final List<BoxConstraints> given;
+    if (_expand && available.isFinite) {
+      given = List<BoxConstraints>.filled(count, between(available / count, available / count));
+    } else {
+      final BoxConstraints own = between(0, double.infinity);
+      final List<double> widths = <double>[for (final RenderBox child in children) child.getDryLayout(own).width];
+      double needed = 0;
+      for (final double width in widths) {
+        needed += width;
+      }
+      final double limit = needed > available + _slack ? _limit(widths, available) : double.infinity;
+      given = <BoxConstraints>[for (final double width in widths) width > limit ? between(limit, limit) : own];
+    }
+    if (fixed != null) return given;
+
+    double tallest = 0;
+    final List<double> heights = <double>[];
+    for (int i = 0; i < count; i++) {
+      heights.add(children[i].getDryLayout(given[i]).height);
+      tallest = math.max(tallest, heights[i]);
+    }
+    final double height = constraints.constrainHeight(tallest);
+    for (int i = 0; i < count; i++) {
+      if ((heights[i] - height).abs() > _slack) given[i] = given[i].tighten(height: height);
+    }
+    return given;
+  }
+
+  /// The size of the row around segments of [sizes].
+  Size _sizeAround(BoxConstraints constraints, List<Size> sizes) {
+    double width = 0;
     double height = 0;
     for (final Size size in sizes) {
+      width += size.width;
       height = math.max(height, size.height);
     }
-    height = constraints.constrainHeight(height);
-    double width = 0;
-    for (int i = 0; i < count; i++) {
-      if ((sizes[i].height - height).abs() > _slack) lay(i, given[i].minWidth, given[i].maxWidth, height);
-      width += sizes[i].width;
-    }
-    return (size: constraints.constrain(Size(shares ? available : width, height)), given: given);
+    final bool shares = _expand && constraints.maxWidth.isFinite;
+    return constraints.constrain(Size(shares ? constraints.maxWidth : width, height));
   }
 
   @override
-  Size computeDryLayout(BoxConstraints constraints) => _layout(constraints, ChildLayoutHelper.dryLayoutChild).size;
+  Size computeDryLayout(BoxConstraints constraints) {
+    final List<BoxConstraints> given = _plan(constraints);
+    final List<Size> sizes = <Size>[];
+    int i = 0;
+    for (RenderBox? child = firstChild; child != null; child = childAfter(child), i++) {
+      sizes.add(child.getDryLayout(given[i]));
+    }
+    return _sizeAround(constraints, sizes);
+  }
 
   @override
   double? computeDryBaseline(BoxConstraints constraints, TextBaseline baseline) {
-    final List<BoxConstraints> given = _layout(constraints, ChildLayoutHelper.dryLayoutChild).given;
+    final List<BoxConstraints> given = _plan(constraints);
     double? highest;
     int i = 0;
     for (RenderBox? child = firstChild; child != null; child = childAfter(child), i++) {
@@ -515,12 +536,18 @@ class _RenderSegmentRow extends RenderBox
 
   @override
   void performLayout() {
-    size = _layout(constraints, ChildLayoutHelper.layoutChild).size;
+    final List<BoxConstraints> given = _plan(constraints);
+    final List<Size> sizes = <Size>[];
     double x = 0;
-    for (RenderBox? child = firstChild; child != null; child = childAfter(child)) {
+    int i = 0;
+    for (RenderBox? child = firstChild; child != null; child = childAfter(child), i++) {
+      // Once, and with the constraints the segment ends up with.
+      child.layout(given[i], parentUsesSize: true);
       (child.parentData! as _SegmentRowParentData).offset = Offset(x, 0);
       x += child.size.width;
+      sizes.add(child.size);
     }
+    size = _sizeAround(constraints, sizes);
   }
 
   @override
