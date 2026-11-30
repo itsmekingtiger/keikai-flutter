@@ -475,6 +475,34 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testChecked('turning the split while its handle is held lets go of the handle', (WidgetTester tester) async {
+      await _pump(tester, KkSplit(first: box('a'), second: box('b')));
+      expect(_lineColor(tester), KkColors.standby.line);
+      final TestGesture gesture = await tester.startGesture(tester.getCenter(_handle));
+      await gesture.moveBy(const Offset(40, 0));
+      await tester.pump();
+      expect(_lineColor(tester), KkColors.standby.signal);
+      // The layout turns the split with the finger still down (a breakpoint,
+      // a rotation): the drag along the old axis is over.
+      await _pump(tester, KkSplit(axis: Axis.vertical, first: box('a'), second: box('b')));
+      expect(_lineColor(tester), KkColors.standby.line);
+      await gesture.up();
+      await _settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(_lineColor(tester), KkColors.standby.line);
+      expect(_gripColor(tester), KkColors.standby.inkFaint);
+      // The next drag is along the new axis, and lights the handle while it lasts.
+      final double before = rectOf(tester, 'a').height;
+      final TestGesture next = await tester.startGesture(tester.getCenter(_handle));
+      await next.moveBy(const Offset(0, 20));
+      await tester.pump();
+      expect(rectOf(tester, 'a').height, before + 20);
+      expect(_lineColor(tester), KkColors.standby.signal);
+      await next.up();
+      await _settle(tester);
+      expect(_lineColor(tester), KkColors.standby.line);
+    });
+
     testChecked('the grip is a row of dashes on the line', (WidgetTester tester) async {
       await _pump(tester, KkSplit(first: box('a'), second: box('b')));
       final RenderBox paint = tester.renderObject<RenderBox>(_handlePaint);

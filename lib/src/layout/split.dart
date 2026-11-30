@@ -110,6 +110,9 @@ class _KkSplitState extends State<KkSplit> {
       _focused = false;
       _dragging = false;
     }
+    // A drag is followed along one axis. When the split is turned, what was
+    // following it is thrown away without a word, so the drag ends here.
+    if (widget.axis != oldWidget.axis) _dragging = false;
   }
 
   RenderKkSplit? get _render => _layoutKey.currentContext?.findRenderObject() as RenderKkSplit?;
