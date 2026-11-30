@@ -1282,6 +1282,36 @@ void main() {
       expect(headings(tester), isEmpty);
     });
 
+    testWidgets('empty and blank strings name nothing', (WidgetTester tester) async {
+      Future<void> pump(KkPanel panel) => pumpKk(tester, KkBox(width: 400, child: panel));
+
+      // A panel whose data has not arrived yet has no heading: a blank is not
+      // a name.
+      await pump(const KkPanel(code: '', cjk: '', child: KkText('본문')));
+      expect(read(tester), <String>['본문']);
+      expect(headings(tester), isEmpty);
+      await pump(const KkPanel(code: ' ', cjk: '', en: '  ', meta: '', child: KkText('본문')));
+      expect(read(tester), <String>['본문']);
+      expect(headings(tester), isEmpty);
+
+      // The parts that say something make the name, with nothing between them
+      // or after them for the parts that do not.
+      await pump(const KkPanel(code: 'SEC-04', cjk: '', en: 'power', child: KkText('본문')));
+      expect(headings(tester), <String>['SEC-04 power']);
+      await pump(const KkPanel(code: ' SEC-04', cjk: '  ', en: '', child: KkText('본문')));
+      expect(headings(tester), <String>['SEC-04']);
+
+      // A label that says nothing is no label: the code and the title name the
+      // panel.
+      for (final String label in <String>['', ' ']) {
+        await pump(KkPanel(code: 'SEC-04', cjk: '電源', semanticLabel: label, child: const KkText('본문')));
+        expect(read(tester), <String>['SEC-04 電源', '본문'], reason: 'label "$label"');
+        expect(headings(tester), <String>['SEC-04 電源'], reason: 'label "$label"');
+      }
+      await pump(const KkPanel(code: '', cjk: '', semanticLabel: ' Power system ', child: KkText('본문')));
+      expect(headings(tester), <String>['Power system']);
+    });
+
     testWidgets('a head with no room for its title still names the panel', (WidgetTester tester) async {
       await pumpKk(
         tester,

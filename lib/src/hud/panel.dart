@@ -169,6 +169,10 @@ class KkPanel extends StatefulWidget {
   /// The head band is the heading of the panel: it says this, or [code],
   /// [cjk] and [en] as one name. [meta], [trailing] and the body are read
   /// after it, each for itself.
+  ///
+  /// A string that is empty or blank says nothing. Such a label is no label,
+  /// such a code or title is left out of the name, and a panel with nothing
+  /// left to say has no heading.
   final String? semanticLabel;
 
   /// The body.
@@ -305,10 +309,12 @@ class _KkPanelState extends State<KkPanel> {
     final String? meta = widget.meta;
     final bool hasMeta = meta != null || widget.trailing.isNotEmpty;
     // The band is the heading of the panel and says its code and title once,
-    // as one name, whatever room the title has. Meta, the widgets after it and
-    // the toggle are nodes of their own under it. A panel with no name has no
-    // heading.
-    final String name = widget.semanticLabel ?? <String>[?code, ?cjk, ?en].join(' ');
+    // as one name, whatever room the title has: the code block and the title
+    // are never read for themselves. Meta, the widgets after it and the toggle
+    // are nodes of their own under it. A panel with no name has no heading,
+    // and a string that is empty or blank names nothing: joined into the name
+    // it would leave a heading that says a blank.
+    final String name = _said(widget.semanticLabel) ?? <String>[?_said(code), ?_said(cjk), ?_said(en)].join(' ');
     final bool named = name.isNotEmpty;
     final Widget band = KkBox(
       height: m.space8,
@@ -321,7 +327,6 @@ class _KkPanelState extends State<KkPanel> {
         children: <Widget>[
           if (code != null)
             ExcludeSemantics(
-              excluding: named,
               child: KkSurface(
                 shape: KkShape.slant(m.chamferLg),
                 fill: quiet ? frame : c.bg000,
@@ -345,7 +350,6 @@ class _KkPanelState extends State<KkPanel> {
               alignment: Alignment.centerLeft,
               clip: true,
               child: ExcludeSemantics(
-                excluding: named,
                 child: KkRow(
                   shrinkWrap: true,
                   cross: KkCrossAlign.baseline,
@@ -400,6 +404,13 @@ class _KkPanelState extends State<KkPanel> {
       child: band,
     );
   }
+}
+
+/// [text] as a screen reader says it: without the blanks around it, or null
+/// when it is empty or blank and says nothing.
+String? _said(String? text) {
+  final String? said = text?.trim();
+  return said == null || said.isEmpty ? null : said;
 }
 
 /// [item] of [KkPanel.trailing] as it is shown in the head: a status tag in
