@@ -1193,12 +1193,16 @@ void main() {
       final double needed = tester.getSize(find.byType(KkChip)).width;
       expect(needed, greaterThan(250));
 
-      // Far too little room, room for the word but not for the button after it, and a label behind the word.
+      // Far too little room, room for the word but not for the button after it, a label behind the word, and
+      // then chips that have no room for any of the word: 44px hold the gap and the button, 38px the button.
       for (final (double width, String label) in <(double, String)>[
         (200, ''),
         (120, ''),
         (needed - 12, ''),
         (200, 'pump 2'),
+        (44, ''),
+        (41, 'pump 2'),
+        (38, ''),
       ]) {
         final String reason = '$width wide, label "$label"';
         await pumpKk(tester, build(width, label));
@@ -1213,8 +1217,13 @@ void main() {
         expect(tester.getRect(find.text(word)).left - chip.left, 13, reason: reason);
         final Color Function(Offset at) shot = await _shoot(tester);
         final Rect inside = chip.deflate(1);
+        final double cut = button.left - 6;
         expect(
-          _inked(shot, Rect.fromLTRB(button.left - 6, inside.top, button.left, inside.bottom), c.bg100),
+          _inked(
+            shot,
+            Rect.fromLTRB(cut < inside.left ? inside.left : cut, inside.top, button.left, inside.bottom),
+            c.bg100,
+          ),
           0,
           reason: reason,
         );
@@ -1223,14 +1232,23 @@ void main() {
           0,
           reason: reason,
         );
-        expect(
-          _inked(shot, Rect.fromLTRB(button.left - 30, inside.top, button.left - 6, inside.bottom), c.bg100),
-          greaterThan(20),
-          reason: '$reason: the word runs up to the cut',
-        );
-        removed = 0;
-        await tester.tapAt(button.center);
-        expect(removed, 1, reason: reason);
+        if (width >= 120) {
+          expect(
+            _inked(shot, Rect.fromLTRB(cut - 24, inside.top, cut, inside.bottom), c.bg100),
+            greaterThan(20),
+            reason: '$reason: the word runs up to the cut',
+          );
+        }
+        // The whole button is there to be pressed, at its far corners too.
+        for (final Offset at in <Offset>[
+          button.center,
+          button.topLeft + const Offset(1, 1),
+          button.bottomRight - const Offset(1, 1),
+        ]) {
+          removed = 0;
+          await tester.tapAt(at);
+          expect(removed, 1, reason: '$reason, pressed at $at');
+        }
       }
 
       // A chip without room for the button itself cuts it at its padding. Nothing is painted over the outline

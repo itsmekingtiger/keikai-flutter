@@ -221,14 +221,23 @@ class KkChip extends StatelessWidget {
               // The remove button is no part of what gives way. Whatever is
               // too long before it, a word as well as a label, the button
               // keeps its place at the end of the chip, where it is painted
-              // and can be pressed. Only a chip without room for the button
-              // and the gap before it cuts the button.
+              // and can be pressed. The gap before the button gives way
+              // after the words, so only a chip without room for the button
+              // itself cuts it.
               ? KkRow(
                   shrinkWrap: true,
-                  gap: 6,
                   clip: Clip.hardEdge,
                   children: <Widget>[
-                    if (parts.isNotEmpty) KkFlexible(child: content),
+                    if (parts.isNotEmpty)
+                      KkFlexible(
+                        child: KkRow(
+                          shrinkWrap: true,
+                          children: <Widget>[
+                            KkFlexible(child: content),
+                            const KkGap(6),
+                          ],
+                        ),
+                      ),
                     _ChipRemove(onPressed: enabled ? remove : null, label: removeLabel, colors: c, metrics: m),
                   ],
                 )
