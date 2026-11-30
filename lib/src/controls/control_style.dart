@@ -22,7 +22,8 @@ class KkPlateStyle {
   /// The 1px outline of the plate.
   final Color? edge;
 
-  /// The plate itself.
+  /// The plate itself. A clear fill under a visible [edge] leaves an empty
+  /// frame, not a plate in the edge colour: see [KkPlate].
   final Color? fill;
 
   /// Text and icon colour.
@@ -87,6 +88,14 @@ class KkStateOverride extends InheritedWidget {
 /// clear fill the whole plate would show in the edge colour. A disabled
 /// filled icon button (signal edge, no fill) would then read as a lit block.
 /// Here it is what "no fill" means: an empty frame.
+///
+/// This is a decided difference from the web system, which does show the
+/// block. Its buttons are the same two plates (`::before` in `--btn-edge`,
+/// `::after` in `--btn-fill`) and `.kk-iconbtn:disabled` only clears the
+/// fill, so a browser paints a disabled filled or pressed icon button as a
+/// solid signal plate with an ink-faint icon on it. That icon has a contrast
+/// of about 1.5:1, the tokens keep ink-faint to the three darkest grounds,
+/// and a disabled control must not look live, so the frame is kept here.
 class KkPlate extends StatelessWidget {
   const KkPlate({
     super.key,

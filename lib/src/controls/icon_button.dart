@@ -101,7 +101,9 @@ class KkIconButton extends StatelessWidget {
     if (!_live) {
       // Disabled keeps the variant's outline (a pressed toggle keeps signal)
       // and loses its fill, so the plate becomes an empty frame; only the
-      // outline variant swaps to the offline colour on the panel fill.
+      // outline variant swaps to the offline colour on the panel fill. The
+      // colours are those of `.kk-iconbtn:disabled`. A browser shows them as
+      // a solid plate in the edge colour: [KkPlate] says why this does not.
       final Color edge = switch (variant) {
         KkIconButtonVariant.outline => c.offline,
         _ when on => c.signal,

@@ -901,4 +901,80 @@ void main() {
       expect(lines(tester, reason: 'without a media query')['8'], 10);
     });
   });
+
+  // A decided difference from the web system. Its stylesheet stacks an edge
+  // plate under a fill plate and `.kk-iconbtn:disabled` only clears the fill,
+  // so a browser shows the edge plate whole: a disabled filled icon button is
+  // a solid signal block with an ink-faint icon on it, at a contrast of about
+  // 1.5:1. The tokens keep ink-faint to the three darkest grounds. Here "no
+  // fill" is an empty frame, and these tests keep it so.
+  group('a plate with an edge and no fill is an empty frame', () {
+    const Color clear = Color(0x00000000);
+
+    /// [button] with its top left corner on (8, 8), in a boundary that
+    /// [_shoot] reads.
+    Widget specimen(Widget button) => RepaintBoundary(
+      key: _shot,
+      child: KkBox(
+        width: 200,
+        height: 80,
+        alignment: Alignment.topLeft,
+        padding: const EdgeInsets.all(8),
+        child: button,
+      ),
+    );
+
+    for (final (String name, KkIconButtonVariant variant, bool? toggled, Color edge)
+        in <(String, KkIconButtonVariant, bool?, Color)>[
+          ('filled', KkIconButtonVariant.filled, null, c.signal),
+          ('tonal', KkIconButtonVariant.tonal, null, c.signalDim),
+          ('pressed', KkIconButtonVariant.plain, true, c.signal),
+        ]) {
+      testWidgets('a disabled $name icon button keeps its outline and shows the ground through it', (
+        WidgetTester tester,
+      ) async {
+        await pumpKk(tester, specimen(KkIconButton(icon: KkIcons.bell, variant: variant, toggled: toggled)));
+        final Color Function(Offset at) pixel = await _shoot(tester);
+        const Offset origin = Offset(8, 8);
+        expect(pixel(origin + const Offset(0.5, 16)), edge, reason: 'the left edge');
+        expect(pixel(origin + const Offset(31.5, 16)), edge, reason: 'the right edge');
+        expect(pixel(origin + const Offset(16, 31.5)), edge, reason: 'the bottom edge');
+        // Inside the plate and clear of the 16px icon in its middle.
+        expect(pixel(origin + const Offset(4, 26)), clear, reason: 'not a lit block');
+        expect(pixel(origin + const Offset(28, 4)), clear, reason: 'not a lit block');
+        expect(tester.widget<KkIcon>(find.byType(KkIcon)).color, c.inkFaint);
+      });
+    }
+
+    testWidgets('a live filled icon button is a solid plate', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        specimen(KkIconButton(icon: KkIcons.bell, variant: KkIconButtonVariant.filled, onPressed: () {})),
+      );
+      final Color Function(Offset at) pixel = await _shoot(tester);
+      expect(pixel(const Offset(8.5, 24)), c.signal);
+      expect(pixel(const Offset(12, 34)), c.signal);
+    });
+
+    testWidgets('a style with a clear fill makes a button an outline, not a block in the edge colour', (
+      WidgetTester tester,
+    ) async {
+      await pumpKk(
+        tester,
+        specimen(
+          KkButton(
+            label: 'ack',
+            onPressed: () {},
+            style: KkPlateStyle(edge: c.alert, fill: clear, ink: c.alert),
+          ),
+        ),
+      );
+      final Color Function(Offset at) pixel = await _shoot(tester);
+      const Offset origin = Offset(8, 8);
+      expect(pixel(origin + const Offset(0.5, 18)), c.alert, reason: 'the left edge');
+      expect(pixel(origin + const Offset(18, 35.5)), c.alert, reason: 'the bottom edge');
+      // Inside the plate, under the label.
+      expect(pixel(origin + const Offset(8, 31)), clear);
+    });
+  });
 }
