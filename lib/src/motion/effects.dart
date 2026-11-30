@@ -101,6 +101,10 @@ class _HazardPainter extends CustomPainter {
 
 /// Text that scrolls sideways in an endless loop: the bands of a full-screen
 /// alarm.
+///
+/// The band takes all the width it is given. Where the width is free (in a
+/// row, in a sideways scroll view) it is one repetition wide: the text and the
+/// [gap] after it.
 class KkMarquee extends StatelessWidget {
   const KkMarquee(
     this.text, {
@@ -116,7 +120,7 @@ class KkMarquee extends StatelessWidget {
   /// Defaults to 13px semibold mono in ink.
   final TextStyle? style;
 
-  /// Time for the text to travel its own length.
+  /// Time for the text to travel the length of one repetition.
   final Duration period;
   final bool reverse;
 
@@ -127,20 +131,26 @@ class KkMarquee extends StatelessWidget {
   Widget build(BuildContext context) {
     final KeikaiThemeData theme = KeikaiTheme.of(context);
     final TextStyle s = style ?? theme.type.mono(13, weight: FontWeight.w600, spacingEm: 0.08, color: theme.colors.ink);
+    // The painter fills the band up to its right edge, so the band needs one:
+    // where no width is given, it is one repetition wide.
+    final double unit = kkMeasureText(text, s) + gap;
     return Semantics(
       label: text,
       child: ExcludeSemantics(
-        child: KkLoop(
-          builder: (BuildContext context, ValueListenable<Duration> time) => CustomPaint(
-            size: Size(double.infinity, (s.fontSize ?? 13) * (s.height ?? 1.0)),
-            painter: _MarqueePainter(
-              text: text,
-              style: s,
-              time: time,
-              // The loop clock already runs at the theme's time scale.
-              period: period,
-              reverse: reverse,
-              gap: gap,
+        child: LimitedBox(
+          maxWidth: unit > 0 && unit.isFinite ? unit : 0,
+          child: KkLoop(
+            builder: (BuildContext context, ValueListenable<Duration> time) => CustomPaint(
+              size: Size(double.infinity, (s.fontSize ?? 13) * (s.height ?? 1.0)),
+              painter: _MarqueePainter(
+                text: text,
+                style: s,
+                time: time,
+                // The loop clock already runs at the theme's time scale.
+                period: period,
+                reverse: reverse,
+                gap: gap,
+              ),
             ),
           ),
         ),
@@ -168,7 +178,8 @@ class _MarqueePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (text.isEmpty || size.width <= 0) return;
+    // A band without a right edge could never be filled.
+    if (text.isEmpty || size.width <= 0 || !size.width.isFinite) return;
     final TextPainter tp = kkLayoutText(text, style);
     final double unit = tp.width + gap;
     if (unit <= 0) {
