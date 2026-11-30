@@ -11,6 +11,7 @@ import '../painting/decoration.dart';
 import '../painting/shapes.dart';
 import '../widgets/icon.dart';
 import '../widgets/text.dart';
+import 'control_style.dart';
 
 /// How a [KkStatusTag] is filled.
 enum KkStatusTagVariant {
@@ -119,18 +120,20 @@ class KkStatusTag extends StatelessWidget {
         fill: solid ? lv : null,
         edges: KkEdges.line(lv, width: m.stroke1),
       ),
-      child: KkRow(
-        shrinkWrap: true,
-        gap: lg ? m.space2 : 6,
-        clip: Clip.hardEdge,
-        children: <Widget>[
-          if (custom != null)
-            KkIcon(custom, size: lg ? 14 : 12, color: ink)
-          else if (showGlyph)
-            KkGlyph(level: level, size: lg ? 14 : 12, color: ink),
-          if (word.isNotEmpty) KkText.en(word, size: type, spacing: 0.12, color: ink),
-          if (cjkWord != null && cjkWord.isNotEmpty) KkText.cjk(cjkWord, size: type, color: ink, squeeze: 0.8),
-        ],
+      child: KkWholeWidth(
+        child: KkRow(
+          shrinkWrap: true,
+          gap: lg ? m.space2 : 6,
+          clip: Clip.hardEdge,
+          children: <Widget>[
+            if (custom != null)
+              KkIcon(custom, size: lg ? 14 : 12, color: ink)
+            else if (showGlyph)
+              KkGlyph(level: level, size: lg ? 14 : 12, color: ink),
+            if (word.isNotEmpty) KkText.en(word, size: type, spacing: 0.12, color: ink),
+            if (cjkWord != null && cjkWord.isNotEmpty) KkText.cjk(cjkWord, size: type, color: ink, squeeze: 0.8),
+          ],
+        ),
       ),
     );
   }

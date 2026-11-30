@@ -9,6 +9,7 @@ import '../layout/box.dart';
 import '../layout/flex.dart';
 import '../painting/shapes.dart';
 import '../widgets/text.dart';
+import 'control_style.dart';
 
 /// A count on a small plate cut at the top right, or a bare 8px dot.
 ///
@@ -72,20 +73,22 @@ class KkBadge extends StatelessWidget {
           minWidth: 16,
           height: 16,
           padding: EdgeInsets.symmetric(horizontal: m.space1),
-          child: KkRow(
-            shrinkWrap: true,
-            main: KkMainAlign.center,
-            clip: Clip.hardEdge,
-            children: <Widget>[
-              KkText.num(
-                text,
-                size: 10,
-                weight: FontWeight.w600,
-                color: onColor ?? c.onFill,
-                // Tabular figures only: a badge's zero is not slashed.
-                style: const TextStyle(fontFeatures: <FontFeature>[FontFeature.tabularFigures()]),
-              ),
-            ],
+          child: KkWholeWidth(
+            child: KkRow(
+              shrinkWrap: true,
+              main: KkMainAlign.center,
+              clip: Clip.hardEdge,
+              children: <Widget>[
+                KkText.num(
+                  text,
+                  size: 10,
+                  weight: FontWeight.w600,
+                  color: onColor ?? c.onFill,
+                  // Tabular figures only: a badge's zero is not slashed.
+                  style: const TextStyle(fontFeatures: <FontFeature>[FontFeature.tabularFigures()]),
+                ),
+              ],
+            ),
           ),
         ),
       ),

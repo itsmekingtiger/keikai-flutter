@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import '../foundation/colors.dart';
@@ -148,4 +149,66 @@ class _OutlinePainter extends CustomPainter {
   @override
   bool shouldRepaint(_OutlinePainter oldDelegate) =>
       oldDelegate.shape != shape || oldDelegate.color != color || oldDelegate.width != width;
+}
+
+/// Rounds the width of its child up to a whole pixel: the content of a plate
+/// that is as wide as its text.
+///
+/// Text is never a whole number of pixels wide, so a tag, a key cap or a
+/// button that hugs its text would end between two pixels and its 1px edge
+/// would be smeared over both. A browser snaps such a box to the pixel grid
+/// when it paints it. Here the content is rounded up instead, by less than a
+/// pixel: the child keeps its own width at the left, and the room that is
+/// added is at the right.
+///
+/// The padding and the border of the plate around it are whole numbers, so
+/// the plate ends on a whole pixel wherever it starts on one. A child that is
+/// given its width, or more text than there is room for, is left as it is.
+///
+/// The pixels are logical ones, which are whole device pixels at the pixel
+/// ratios 1, 2 and 3. That keeps the layout the same on every display.
+class KkWholeWidth extends SingleChildRenderObjectWidget {
+  const KkWholeWidth({super.key, super.child});
+
+  @override
+  RenderKkWholeWidth createRenderObject(BuildContext context) => RenderKkWholeWidth();
+}
+
+/// The render object behind [KkWholeWidth].
+class RenderKkWholeWidth extends RenderProxyBox {
+  RenderKkWholeWidth([super.child]);
+
+  /// [width] rounded up to a whole pixel. A width that is whole but for the
+  /// noise of adding up fractions is left alone, and so is one that is not
+  /// finite.
+  static double _whole(double width) {
+    if (!width.isFinite) return width;
+    final double up = (width - 0.001).ceilToDouble();
+    return up < width ? width : up;
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => _whole(super.computeMinIntrinsicWidth(height));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => _whole(super.computeMaxIntrinsicWidth(height));
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final RenderBox? c = child;
+    if (c == null) return constraints.smallest;
+    final Size s = c.getDryLayout(constraints);
+    return constraints.constrain(Size(_whole(s.width), s.height));
+  }
+
+  @override
+  void performLayout() {
+    final RenderBox? c = child;
+    if (c == null) {
+      size = constraints.smallest;
+      return;
+    }
+    c.layout(constraints, parentUsesSize: true);
+    size = constraints.constrain(Size(_whole(c.size.width), c.size.height));
+  }
 }

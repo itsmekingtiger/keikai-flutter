@@ -583,4 +583,192 @@ void main() {
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
   });
+
+  group('a plate as wide as its text ends on a whole pixel', () {
+    // Text is never a whole number of pixels wide: these would be 105.56,
+    // 61.07, 134.26, 103.51, 50.4, 24.8, 75.8, 144.74, 75.58 and 138.54.
+    final Map<String, Widget> plates = <String, Widget>{
+      'a status tag': const KkStatusTag.status(KkLevel.critical),
+      'a plain tag': const KkStatusTag('standby'),
+      'a large tag': const KkStatusTag.status(KkLevel.nominal, size: KkStatusTagSize.lg),
+      'a solid tag': const KkStatusTag.status(KkLevel.caution, variant: KkStatusTagVariant.solid),
+      'a key cap': const KkKbd('CTRL+K'),
+      'a short key cap': const KkKbd('F5'),
+      'a button': KkButton(label: 'engage', onPressed: () {}),
+      'a button with a cjk word': KkButton(label: 'acknowledge', cjk: '確認', onPressed: () {}),
+      'a small button with an icon': KkButton(
+        label: 'filter',
+        icon: KkIcons.filter,
+        size: KkButtonSize.sm,
+        onPressed: () {},
+      ),
+      'an extended fab': KkFab.extended(label: 'new report', icon: KkIcons.plus, onPressed: () {}),
+    };
+
+    /// [plate] with its left edge on x = 8, in a boundary that [_shoot] reads.
+    Widget specimen(Widget plate) => RepaintBoundary(
+      key: _shot,
+      child: KkBox(
+        width: 400,
+        height: 80,
+        alignment: Alignment.topLeft,
+        padding: const EdgeInsets.all(8),
+        child: plate,
+      ),
+    );
+
+    for (final MapEntry<String, Widget> plate in plates.entries) {
+      testChecked('${plate.key}: the right edge is one solid column of pixels, like the left', (
+        WidgetTester tester,
+      ) async {
+        await pumpKk(tester, specimen(plate.value));
+        final Rect rect = tester.getRect(find.byWidget(plate.value));
+        expect(rect.left, 8);
+
+        final Color Function(Offset at) pixel = await _shoot(tester);
+        final double y = rect.center.dy;
+        final Color edge = pixel(Offset(rect.left + 0.5, y));
+        expect(edge.a, 1, reason: 'the left edge is solid');
+        expect(pixel(Offset(rect.right - 0.5, y)), edge, reason: 'the last column is as solid as the first');
+        expect(pixel(Offset(rect.right + 0.5, y)).a, 0, reason: 'nothing is smeared into the next column');
+        expect(rect.width, rect.width.roundToDouble(), reason: 'a whole number of pixels');
+      });
+    }
+
+    testChecked('a badge is rounded up as well where its digits are not whole pixels wide', (
+      WidgetTester tester,
+    ) async {
+      // A digit of a badge is 6px wide. On a wall display, where every font
+      // size is times 1.25, it is 7.5px, and `99+` with its padding 30.5px.
+      await pumpKk(
+        tester,
+        specimen(const KkBadge(count: 128)),
+        theme: const KeikaiThemeData(type: KkTypography(scale: 1.25)),
+      );
+      final Rect rect = tester.getRect(find.byType(KkBadge));
+      expect(rect, const Rect.fromLTWH(8, 8, 31, 16));
+      final Color Function(Offset at) pixel = await _shoot(tester);
+      expect(pixel(Offset(rect.right - 0.5, rect.bottom - 2)), c.alert, reason: 'the last column is solid');
+      expect(pixel(Offset(rect.right + 0.5, rect.bottom - 2)).a, 0);
+      expect(tester.getRect(find.text('99+')).left, 12, reason: 'the digits keep their place');
+    });
+
+    testChecked('the content keeps its place and the plate grows by less than a pixel at the right', (
+      WidgetTester tester,
+    ) async {
+      await pumpKk(
+        tester,
+        KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          gap: 8,
+          children: <Widget>[
+            const KkStatusTag('standby'),
+            const KkKbd('CTRL+K'),
+            KkButton(label: 'engage', onPressed: () {}),
+            KkButton(label: 'filter', icon: KkIcons.filter, onPressed: () {}),
+            KkFab.extended(label: 'new report', onPressed: () {}),
+          ],
+        ),
+      );
+      // The gap between the plate and its content, at the left and at the right.
+      (double, double) gaps(Type plate, Finder first, Finder last) {
+        final Rect outer = tester.getRect(find.ancestor(of: first, matching: find.byType(plate)));
+        return (tester.getRect(first).left - outer.left, outer.right - tester.getRect(last).right);
+      }
+
+      // 8px of padding inside the 1px outline.
+      var (double left, double right) = gaps(KkStatusTag, find.text('STANDBY'), find.text('STANDBY'));
+      expect(left, 9);
+      expect(right, inInclusiveRange(9, 10));
+      (left, right) = gaps(KkKbd, find.text('CTRL+K'), find.text('CTRL+K'));
+      expect(left, 6);
+      expect(right, inInclusiveRange(6, 7));
+      (left, right) = gaps(KkButton, find.text('ENGAGE'), find.text('ENGAGE'));
+      expect(left, 16);
+      expect(right, inInclusiveRange(16, 17));
+      (left, right) = gaps(KkButton, find.byType(KkIcon), find.text('FILTER'));
+      expect(left, 12);
+      expect(right, inInclusiveRange(16, 17));
+      (left, right) = gaps(KkFab, find.text('NEW REPORT'), find.text('NEW REPORT'));
+      expect(left, 16);
+      expect(right, inInclusiveRange(24, 25));
+    });
+
+    testChecked('plates in a row all start on a whole pixel', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        KkRow(
+          shrinkWrap: true,
+          gap: 8,
+          children: <Widget>[
+            const KkStatusTag.status(KkLevel.critical),
+            const KkStatusTag('standby'),
+            const KkKbd('CTRL+K'),
+            KkButton(label: 'engage', onPressed: () {}),
+            const KkBadge(count: 7),
+          ],
+        ),
+        padding: const EdgeInsets.all(8),
+      );
+      for (final Type plate in <Type>[KkStatusTag, KkKbd, KkButton, KkBadge]) {
+        for (final Element element in find.byType(plate).evaluate()) {
+          final Rect rect = tester.getRect(find.byElementPredicate((Element e) => e == element));
+          expect(rect.left, rect.left.roundToDouble(), reason: '$plate at $rect');
+          expect(rect.right, rect.right.roundToDouble(), reason: '$plate at $rect');
+        }
+      }
+    });
+
+    testChecked('a plate that is given its width takes it as it is', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          gap: 8,
+          children: <Widget>[
+            const KkBox(width: 120.4, child: KkStatusTag('standby')),
+            KkBox(
+              width: 120.4,
+              child: KkButton(label: 'engage', onPressed: () {}),
+            ),
+            // Too narrow for the label: it is cut, and the plate is no wider.
+            KkBox(
+              width: 60.4,
+              child: KkButton(label: 'acknowledge', onPressed: () {}),
+            ),
+          ],
+        ),
+      );
+      expect(tester.getSize(find.byType(KkStatusTag)).width, 120.4);
+      expect(tester.getSize(find.byType(KkButton).at(0)).width, 120.4);
+      expect(tester.getCenter(find.text('ENGAGE')).dx, moreOrLessEquals(60.2, epsilon: 0.01), reason: 'centred');
+      expect(tester.getSize(find.byType(KkButton).at(1)).width, 60.4);
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked('a parent that asks for the width of a plate gets room for all of its text', (
+      WidgetTester tester,
+    ) async {
+      await pumpKk(tester, KkButton(label: 'acknowledge', cjk: '確認', onPressed: () {}));
+      final double natural = tester.getSize(find.text('ACKNOWLEDGE')).width;
+      final double plate = tester.getSize(find.byType(KkButton)).width;
+
+      await pumpKk(
+        tester,
+        IntrinsicWidth(
+          child: KkColumn(
+            shrinkWrap: true,
+            children: <Widget>[
+              KkButton(label: 'acknowledge', cjk: '確認', onPressed: () {}),
+              const KkBox(height: 4),
+            ],
+          ),
+        ),
+      );
+      expect(tester.getSize(find.byType(KkButton)).width, plate);
+      expect(tester.getSize(find.text('ACKNOWLEDGE')).width, natural, reason: 'the label is not cut short');
+    });
+  });
 }
