@@ -341,7 +341,10 @@ class RenderKkSqueeze extends RenderProxyBox {
 /// L-shaped heading.
 ///
 /// Characters are stacked top to bottom in a single column, each centred in
-/// the column.
+/// the column. A character that the face draws differently in a column is set
+/// in that vertical form: the long vowel mark stands on end, brackets and
+/// dashes turn, and commas, full stops and small kana move to the upper right
+/// of their cell.
 class KkTate extends StatelessWidget {
   const KkTate(
     this.data, {
@@ -486,11 +489,25 @@ class RenderKkTate extends RenderBox {
     _painters = null;
   }
 
-  List<TextPainter> _ensurePainters() {
-    return _painters ??= <TextPainter>[
+  List<TextPainter> _ensurePainters() => _painters ??= _layOutCells();
+
+  /// One painter for each character, on a line of one em.
+  ///
+  /// Each is laid out as horizontal text, with the font's `vert` feature on:
+  /// the glyphs a face keeps for vertical setting are drawn for the same em
+  /// square, so they fall into place in the cell. A face without the feature,
+  /// like a character without a vertical form, keeps its horizontal glyph. The
+  /// style's own features come after it, so a style can turn `vert` off again.
+  List<TextPainter> _layOutCells() {
+    final TextStyle cell = _style.copyWith(
+      height: 1.0,
+      letterSpacing: 0,
+      fontFeatures: <FontFeature>[const FontFeature.enable('vert'), ...?_style.fontFeatures],
+    );
+    return <TextPainter>[
       for (final String ch in _text.characters)
         TextPainter(
-          text: TextSpan(text: ch, style: _style.copyWith(height: 1.0, letterSpacing: 0)),
+          text: TextSpan(text: ch, style: cell),
           textDirection: TextDirection.ltr,
           textScaler: _scaler,
           maxLines: 1,
