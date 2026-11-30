@@ -235,6 +235,105 @@ void main() {
       }
     });
 
+    testWidgets('a panel of fixed height cuts its body off inside the frame', (WidgetTester tester) async {
+      const KkColors c = KkColors.standby;
+      const Color marker = Color(0xFF00FF00);
+      // Eight rows of 30px in a body that is 70px tall.
+      Future<Color Function(Offset at)> shoot({double? height, KkLevel? level, String? spine}) async {
+        await pumpKk(
+          tester,
+          RepaintBoundary(
+            key: _shot,
+            child: KkBox(
+              width: 400,
+              height: 400,
+              fill: c.bg000,
+              alignment: Alignment.topLeft,
+              child: KkBox(
+                width: 400,
+                height: height,
+                child: KkPanel(
+                  code: 'SEC-01',
+                  cjk: '記録',
+                  level: level,
+                  spine: spine,
+                  brackets: false,
+                  child: KkColumn(
+                    shrinkWrap: true,
+                    children: <Widget>[for (int i = 0; i < 8; i++) const KkBox(height: 30, fill: marker)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        return _shoot(tester);
+      }
+
+      for (final KkLevel? level in <KkLevel?>[null, KkLevel.offline]) {
+        for (final String? spine in <String?>[null, '記録']) {
+          final Color Function(Offset at) seen = await shoot(height: 104, level: level, spine: spine);
+          final Rect panel = tester.getRect(find.byType(KkPanel));
+          expect(panel.height, 104);
+          final String where = 'level $level, spine $spine';
+          // The rows show down to the border and stop there.
+          final bool grey = level == KkLevel.offline;
+          expect(seen(Offset(200, panel.bottom - 2)), grey ? isNot(c.bg100) : marker, reason: where);
+          expect(seen(Offset(200, panel.bottom - 1)), grey ? c.offline : c.line, reason: where);
+          for (double y = panel.bottom; y < 400; y++) {
+            expect(seen(Offset(200, y)), c.bg000, reason: '$where, ${y - panel.bottom}px below the panel');
+          }
+        }
+      }
+
+      // A panel that is as tall as its content has nothing to cut off.
+      final Color Function(Offset at) free = await shoot();
+      final Rect panel = tester.getRect(find.byType(KkPanel));
+      expect(panel.height, 1 + 32 + 16 + 240 + 16 + 1);
+      expect(free(Offset(200, panel.bottom - 18)), marker);
+    });
+
+    testWidgets('only a panel of fixed height clips what its body paints outside itself', (WidgetTester tester) async {
+      const KkColors c = KkColors.standby;
+      const Color marker = Color(0xFF00FF00);
+      Future<Color> below({double? height}) async {
+        await pumpKk(
+          tester,
+          RepaintBoundary(
+            key: _shot,
+            child: KkBox(
+              width: 400,
+              height: 400,
+              fill: c.bg000,
+              alignment: Alignment.topLeft,
+              child: KkBox(
+                width: 400,
+                height: height,
+                child: KkPanel(
+                  cjk: '記録',
+                  flush: true,
+                  // A mark that is painted 60px below the place it is laid out in.
+                  child: Transform.translate(
+                    offset: const Offset(0, 60),
+                    child: const KkBox(key: _body, height: 40, fill: marker),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final Rect panel = tester.getRect(find.byType(KkPanel));
+        expect(panel.height, 1 + 32 + 40 + 1);
+        // The mark is painted from 19px to 59px below the panel.
+        final Color Function(Offset at) seen = await _shoot(tester);
+        return seen(Offset(200, panel.bottom + 40));
+      }
+
+      expect(await below(), marker, reason: 'as tall as its content: nothing is cut off');
+      expect(await below(height: 74), c.bg000, reason: 'fixed height: cut off at the body');
+    });
+
     testWidgets('survives being tiny', (WidgetTester tester) async {
       await pumpKk(
         tester,

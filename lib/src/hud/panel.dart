@@ -118,6 +118,9 @@ class KkPanel extends StatefulWidget {
 
   /// Let the body scroll when the content is taller than the panel. Leave it
   /// off for content that should fill the body, such as a chart.
+  ///
+  /// Without it, content that is taller than a panel of fixed height is cut
+  /// off at the body: it is never painted over the frame or past it.
   final bool scrollBody;
 
   /// Show a toggle in the head that hides the body and the spine.
@@ -473,7 +476,8 @@ class _PanelBodyParentData extends ContainerBoxParentData<RenderBox> {}
 /// over its left edge, as tall as the body.
 ///
 /// With [drained] the content is painted without colour; the spine keeps its
-/// own.
+/// own. A body whose height is fixed from outside, as in a panel that fills a
+/// grid cell, cuts off what is painted outside it.
 class _PanelBody extends MultiChildRenderObjectWidget {
   const _PanelBody({required this.spineWidth, required this.drained, super.children});
 
@@ -566,10 +570,16 @@ class _RenderPanelBody extends RenderBox
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       defaultHitTestChildren(result, position: position);
 
+  /// Whether the body is given its height. Content that is taller than a
+  /// panel in a grid cell is then cut off at the body, the way the stylesheet
+  /// clips the panels of a cell, and not painted over the frame and the
+  /// gutter. A body that is as tall as its content has nothing to cut off.
+  bool get _clips => constraints.hasTightHeight;
+
+  final LayerHandle<ClipRectLayer> _clipLayer = LayerHandle<ClipRectLayer>();
   final LayerHandle<ColorFilterLayer> _drainLayer = LayerHandle<ColorFilterLayer>();
 
-  @override
-  void paint(PaintingContext context, Offset offset) {
+  void _paintChildren(PaintingContext context, Offset offset) {
     final RenderBox? content = firstChild;
     if (content == null) {
       _drainLayer.layer = null;
@@ -588,7 +598,27 @@ class _RenderPanelBody extends RenderBox
   }
 
   @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_clips && firstChild != null) {
+      _clipLayer.layer = context.pushClipRect(
+        needsCompositing,
+        offset,
+        Offset.zero & size,
+        _paintChildren,
+        oldLayer: _clipLayer.layer,
+      );
+    } else {
+      _clipLayer.layer = null;
+      _paintChildren(context, offset);
+    }
+  }
+
+  @override
+  Rect? describeApproximatePaintClip(RenderObject child) => _clips ? Offset.zero & size : null;
+
+  @override
   void dispose() {
+    _clipLayer.layer = null;
     _drainLayer.layer = null;
     super.dispose();
   }
