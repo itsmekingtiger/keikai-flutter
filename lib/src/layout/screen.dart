@@ -93,6 +93,17 @@ class KkScreenScope extends InheritedWidget {
 /// [scrollNav] or [scrollSide] turned off. The ground is the screen colour
 /// with the 24px grid.
 ///
+/// The screen takes the height it is given and hands it out to its regions.
+/// Without a height limit (the screen in a scroll view) it is as tall as its
+/// regions make it, and nothing scrolls inside. A region that is to be taller
+/// than its content there (beside a taller one, or to fill the least height
+/// the screen was given) is told to be at least that tall, with no limit:
+/// held to an exact height it could not tell the screen when its content
+/// grows. The region's own box fills the height then, but what takes up spare
+/// room only when the height is exact (the body of a `KkPanel`, a spacer in a
+/// column, the body of a `KkSheet` above its foot row) keeps its own height
+/// inside it.
+///
 /// Descendants read the arrangement with [KkScreenScope].
 class KkScreen extends StatefulWidget {
   const KkScreen({
@@ -138,9 +149,13 @@ class KkScreen extends StatefulWidget {
 
   /// Let the nav scroll when it is taller than its region; a shorter one is
   /// stretched to fill it. Turn it off for a nav that deals with the height
-  /// itself (a column with a spacer, its own scroll view): it is then given
-  /// exactly the height of the region. Below 600px the nav is a bar of its own
-  /// height either way.
+  /// itself (a column with a spacer, its own scroll view): on a screen with a
+  /// height limit it is then given exactly the height of the region. Below
+  /// 600px the nav is a bar of its own height either way.
+  ///
+  /// Without a height limit there is no height to deal with, and the switch
+  /// changes nothing: the nav is as tall as its content, and at least as tall
+  /// as the regions beside it.
   final bool scrollNav;
 
   /// Let the side region scroll when its content is taller. Turn it off for
@@ -149,6 +164,12 @@ class KkScreen extends StatefulWidget {
   /// rows as they come into view gets the height it needs for that. Beside the
   /// body (840px and wider) such content is given exactly the height of the
   /// region; under the body it takes its own height, up to all there is.
+  ///
+  /// That is on a screen with a height limit. Without one there is no height
+  /// to deal with, and the switch changes nothing: the content is as tall as
+  /// it makes itself, and beside the body at least as tall as the other
+  /// regions. A sheet has its foot row under its body there, and a list that
+  /// builds its rows as they come into view cannot be laid out.
   final bool scrollSide;
 
   /// Controls the body's scroll position (with [scrollBody]).

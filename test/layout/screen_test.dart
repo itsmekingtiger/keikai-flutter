@@ -279,6 +279,104 @@ void main() {
       expect(rectOf(tester, 'bottom').top, 48 + 56);
     });
 
+    testChecked('without a height limit there is no height to deal with: the switches change nothing', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<double> height = ValueNotifier<double>(100);
+      addTearDown(height.dispose);
+      // What nav and side were last laid out with.
+      final Map<String, BoxConstraints> given = <String, BoxConstraints>{};
+      // A region that is as tall as [height] says.
+      Widget region(String id, double width) => LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          given[id] = constraints;
+          return ValueListenableBuilder<double>(
+            valueListenable: height,
+            builder: (BuildContext context, double value, Widget? child) => box(id, width, value),
+          );
+        },
+      );
+      for (final bool scroll in <bool>[true, false]) {
+        final String reason = scroll ? 'left on' : 'turned off';
+        height.value = 100;
+        given.clear();
+        await pumpRaw(
+          tester,
+          SingleChildScrollView(
+            child: KkScreen(
+              padding: EdgeInsets.zero,
+              commandBar: box('cmd', null, 48),
+              nav: region('nav', 72),
+              body: box('body', null, 500),
+              side: region('side', 200),
+              footer: box('foot', null, 32),
+              scrollNav: scroll,
+              scrollSide: scroll,
+            ),
+          ),
+          size: const Size(1000, 600),
+          loose: false,
+        );
+        expect(tester.takeException(), isNull, reason: reason);
+        // Nothing of the screen's scrolls, and nav and side are not given the
+        // height of their region: they are told to be at least as tall as the
+        // body beside them.
+        expect(find.byType(KkScroll), findsNothing, reason: reason);
+        expect(given['nav'], const BoxConstraints(minWidth: 72, maxWidth: 72, minHeight: 500), reason: reason);
+        expect(given['side'], const BoxConstraints(minWidth: 200, maxWidth: 200, minHeight: 500), reason: reason);
+        expect(rectOf(tester, 'nav'), const Rect.fromLTWH(0, 48, 72, 500), reason: reason);
+        expect(rectOf(tester, 'side'), const Rect.fromLTWH(800, 48, 200, 500), reason: reason);
+        // They outgrow the body, and the screen follows.
+        height.value = 800;
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: reason);
+        expect(rectOf(tester, 'nav'), const Rect.fromLTWH(0, 48, 72, 800), reason: reason);
+        expect(rectOf(tester, 'side'), const Rect.fromLTWH(800, 48, 200, 800), reason: reason);
+        expect(rectOf(tester, 'body').height, 800, reason: reason);
+        expect(tester.getSize(find.byType(KkScreen)).height, 48 + 800 + 32, reason: reason);
+      }
+    });
+
+    testChecked('without a height limit a spacer shares nothing out and a sheet has its foot row under its body', (
+      WidgetTester tester,
+    ) async {
+      // The screen tells nav and side the least they may be, not an exact
+      // height: that is what lets it follow them when they grow. A column
+      // shares spare room out, and a sheet keeps its foot row on its bottom
+      // edge, only when their own height is exact. These numbers change when
+      // those widgets fill a least height too.
+      await pumpKk(
+        tester,
+        KkScroll(
+          child: KkScreen(
+            commandBar: box('cmd', null, 48),
+            footer: box('foot', null, 32),
+            nav: KkBox(
+              key: const ValueKey<String>('rail'),
+              width: 72,
+              child: KkColumn(children: <Widget>[box('top', null, 56), const KkSpacer(), box('bottom', null, 56)]),
+            ),
+            body: box('body', null, 900),
+            side: sheet(100),
+            scrollNav: false,
+            scrollSide: false,
+          ),
+        ),
+        size: const Size(1200, 700),
+        alignment: null,
+      );
+      expect(tester.takeException(), isNull);
+      // 900 of body in 16 of padding: the regions are 932 tall, and the boxes
+      // of nav and sheet with them.
+      expect(rectOf(tester, 'foot').top, 48 + 932);
+      expect(rectOf(tester, 'rail'), const Rect.fromLTWH(0, 48, 72, 932));
+      expect(tester.getRect(find.byType(KkSheet)), const Rect.fromLTRB(800, 48, 1200, 980));
+      // The spacer is empty, and the foot row ends where the 237 of the sheet's
+      // own height end, 12px above that.
+      expect(rectOf(tester, 'bottom'), const Rect.fromLTWH(0, 48 + 56, 72, 56));
+      expect(rectOf(tester, 'ok').bottom, 48 + 237 - 12);
+    });
+
     testChecked('turning the scrolling of nav and side on and off keeps their state', (WidgetTester tester) async {
       Widget build({required bool scroll}) => KkScreen(
         nav: const _Counter(id: 'nav'),
@@ -299,6 +397,55 @@ void main() {
         expect(find.text('nav $count'), findsOneWidget, reason: '$size');
         expect(find.text('side $count'), findsOneWidget, reason: '$size');
       }
+    });
+  });
+
+  group('what is in a region that is stretched to the one beside it', () {
+    setUpAll(loadKkFonts);
+
+    testChecked('without a height limit the screen grows with what is inside a panel in the stretched body', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<double> rows = ValueNotifier<double>(20);
+      addTearDown(rows.dispose);
+      await pumpKk(
+        tester,
+        KkScroll(
+          child: KkScreen(
+            padding: EdgeInsets.zero,
+            nav: box('nav', 72, 500),
+            body: KkPanel(
+              boot: false,
+              cjk: '記録',
+              child: ValueListenableBuilder<double>(
+                valueListenable: rows,
+                builder: (BuildContext context, double value, Widget? child) => box('rows', null, value),
+              ),
+            ),
+          ),
+        ),
+        size: const Size(1000, 600),
+        alignment: null,
+      );
+      // The panel's frame is as tall as the nav beside it.
+      expect(tester.getSize(find.byType(KkScreen)), const Size(1000, 500));
+      expect(tester.getRect(find.byType(KkPanel)), const Rect.fromLTWH(72, 0, 928, 500));
+      expect(rectOf(tester, 'rows').height, 20);
+      // The rows outgrow it. A panel held to exactly 500 would hold its body to
+      // an exact height too, and nothing above the body would hear of them.
+      rows.value = 700;
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'rows').height, 700);
+      // The 1px frame, the 32px head and 16px of padding around the rows.
+      expect(tester.getRect(find.byType(KkPanel)), const Rect.fromLTWH(72, 0, 928, 766));
+      expect(tester.getSize(find.byType(KkScreen)), const Size(1000, 766));
+      expect(rectOf(tester, 'nav').height, 766);
+      // And back.
+      rows.value = 20;
+      await tester.pump();
+      expect(tester.getSize(find.byType(KkScreen)), const Size(1000, 500));
+      expect(tester.getRect(find.byType(KkPanel)), const Rect.fromLTWH(72, 0, 928, 500));
     });
   });
 
@@ -521,6 +668,88 @@ void main() {
       await check('side', expanded, side: growing('side', 200), body: box('body', null, 500));
       // 600 to 839: only the nav is stretched, to the body.
       await check('nav', const Size(700, 600), nav: growing('nav', 72), body: box('body', null, 500));
+    });
+
+    testChecked('without a height limit a region that is stretched is given a least height, not an exact one', (
+      WidgetTester tester,
+    ) async {
+      // What each region was last laid out with.
+      final Map<String, BoxConstraints> given = <String, BoxConstraints>{};
+      // A region that is 100 tall by itself.
+      Widget probe(String id, double? width) => LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          given[id] = constraints;
+          return box(id, width, 100);
+        },
+      );
+      Future<void> pump(Size size, {Widget? nav, Widget? side, required Widget body}) {
+        given.clear();
+        return pumpRaw(
+          tester,
+          SingleChildScrollView(
+            child: KkScreen(
+              padding: EdgeInsets.zero,
+              commandBar: box('cmd', null, 48),
+              nav: nav,
+              body: body,
+              side: side,
+              footer: box('foot', null, 32),
+            ),
+          ),
+          size: size,
+          loose: false,
+        );
+      }
+
+      // 840 and wider, the body beside a nav of 500: as wide as its region, at
+      // least 500 tall, and no limit.
+      await pump(const Size(1000, 600), nav: box('nav', 72, 500), body: probe('body', null));
+      expect(tester.takeException(), isNull);
+      expect(given['body'], const BoxConstraints(minWidth: 928, maxWidth: 928, minHeight: 500));
+      // The region's own box fills that.
+      expect(rectOf(tester, 'body'), const Rect.fromLTWH(72, 48, 928, 500));
+      // Nav and side beside a body of 500.
+      await pump(
+        const Size(1000, 600),
+        nav: probe('nav', 72),
+        side: probe('side', 200),
+        body: box('body', null, 500),
+      );
+      expect(given['nav'], const BoxConstraints(minWidth: 72, maxWidth: 72, minHeight: 500));
+      expect(given['side'], const BoxConstraints(minWidth: 200, maxWidth: 200, minHeight: 500));
+      expect(rectOf(tester, 'nav'), const Rect.fromLTWH(0, 48, 72, 500));
+      expect(rectOf(tester, 'side'), const Rect.fromLTWH(800, 48, 200, 500));
+      // 600 to 839: the nav beside a body of 500 over a side of 100, and the
+      // body beside a nav of 500.
+      await pump(
+        const Size(700, 600),
+        nav: probe('nav', 72),
+        side: box('side', null, 100),
+        body: box('body', null, 500),
+      );
+      expect(given['nav'], const BoxConstraints(minWidth: 72, maxWidth: 72, minHeight: 600));
+      expect(rectOf(tester, 'nav'), const Rect.fromLTWH(0, 48, 72, 600));
+      await pump(const Size(700, 600), nav: box('nav', 72, 500), body: probe('body', null));
+      expect(given['body'], const BoxConstraints(minWidth: 628, maxWidth: 628, minHeight: 500));
+      expect(rectOf(tester, 'body'), const Rect.fromLTWH(72, 48, 628, 500));
+      // With a height limit the regions between the bars are given exactly
+      // their height.
+      given.clear();
+      await _pump(
+        tester,
+        KkScreen(
+          padding: EdgeInsets.zero,
+          commandBar: box('cmd', null, 48),
+          nav: probe('nav', 72),
+          body: probe('body', null),
+          footer: box('foot', null, 32),
+          scrollBody: false,
+          scrollNav: false,
+        ),
+        const Size(1000, 600),
+      );
+      expect(given['nav'], const BoxConstraints(maxWidth: 1000, minHeight: 520, maxHeight: 520));
+      expect(given['body'], BoxConstraints.tight(const Size(928, 520)));
     });
 
     testChecked('nav and side stay where they are in the tree while a screen without a height limit is laid out', (
