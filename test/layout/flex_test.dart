@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart' show ClipRectLayer;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
 
+import '../support/harness.dart';
 import 'layout_util.dart';
 
 void main() {
@@ -845,6 +846,94 @@ void main() {
       expect(rectOf(tester, 'words'), const Rect.fromLTWH(48, 4, 228, 42));
       expect(rectOf(tester, 'left'), const Rect.fromLTWH(0, 0, 20, 50));
       expect(rectOf(tester, 'right'), const Rect.fromLTWH(280, 0, 20, 50));
+    });
+
+    testChecked('passes on what grows inside a box of a fixed width', (WidgetTester tester) async {
+      // The row may give the box any width, so the box is not held to an
+      // exact size. Its text is: 50 wide by the box, 40 tall by the line.
+      Widget build(String text) => SingleChildScrollView(
+        child: SizedBox(
+          width: 100,
+          child: KkRow(
+            key: const ValueKey<String>('row'),
+            cross: KkCrossAlign.stretch,
+            children: <Widget>[
+              SizedBox(
+                width: 50,
+                child: Text(text, key: const ValueKey<String>('text'), style: testStyle(10)),
+              ),
+              box('tall', 10, 40),
+            ],
+          ),
+        ),
+      );
+      await pumpRaw(tester, build('A'));
+      expect(rectOf(tester, 'row'), const Rect.fromLTWH(0, 0, 100, 40));
+      expect(rectOf(tester, 'text'), const Rect.fromLTWH(0, 0, 50, 40));
+      // Six words, one to a line.
+      await pumpRaw(tester, build('AAAA AAAA AAAA AAAA AAAA AAAA'));
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'row'), const Rect.fromLTWH(0, 0, 100, 60));
+      expect(rectOf(tester, 'text'), const Rect.fromLTWH(0, 0, 50, 60));
+      expect(rectOf(tester, 'tall'), const Rect.fromLTWH(50, 0, 10, 60));
+    });
+
+    testChecked('keeps a change to itself in a flex that never measured it', (WidgetTester tester) async {
+      // A column of an exact width lays nothing out twice. The body is told
+      // its size and nothing was found from what it wanted, so what changes
+      // inside it is laid out without the column.
+      await pumpRaw(
+        tester,
+        SizedBox(
+          width: 100,
+          height: 200,
+          child: KkColumn(
+            key: const ValueKey<String>('column'),
+            children: <Widget>[
+              box('heading', null, 20),
+              KkExpanded(
+                child: Text('A', key: const ValueKey<String>('body'), style: testStyle(10)),
+              ),
+            ],
+          ),
+        ),
+      );
+      final RenderBox body = tester.renderObject<RenderBox>(byId('body'));
+      final RenderBox column = tester.renderObject<RenderBox>(byId('column'));
+      expect(body.constraints, BoxConstraints.tight(const Size(100, 180)));
+      body.markNeedsLayout();
+      expect(body.debugNeedsLayout, isTrue);
+      expect(column.debugNeedsLayout, isFalse);
+      await tester.pump();
+      expect(body.debugNeedsLayout, isFalse);
+    });
+  });
+
+  group('KkAlertBar, whose words are stretched between its end blocks', () {
+    setUpAll(loadKkFonts);
+
+    testChecked('grows when it gains its detail line', (WidgetTester tester) async {
+      Widget bar({String? cjk, String? sub}) => SizedBox(
+        width: 600,
+        child: KkAlertBar(level: KkLevel.critical, cjk: cjk, title: 'COOLANT PRESSURE LOW', sub: sub),
+      );
+      await pumpKk(tester, bar());
+      expect(tester.getSize(find.byType(KkAlertBar)), const Size(600, 64));
+      await pumpKk(tester, bar(cjk: '警報', sub: 'SEC-04 · 14:02:31Z'));
+      expect(tester.takeException(), isNull);
+      final Size updated = tester.getSize(find.byType(KkAlertBar));
+      // 2 + 8 + (26 + 6 + 12 × 1.3) + 8 + 2, give or take the engine's line rounding.
+      expect(updated.width, 600);
+      expect(updated.height, closeTo(67.6, 0.5));
+      // The same bar, built in one go.
+      await pumpKk(
+        tester,
+        KeyedSubtree(
+          key: UniqueKey(),
+          child: bar(cjk: '警報', sub: 'SEC-04 · 14:02:31Z'),
+        ),
+      );
+      expect(tester.getSize(find.byType(KkAlertBar)), updated);
     });
   });
 

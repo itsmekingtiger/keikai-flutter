@@ -1,3 +1,0 @@
-Keep KkChip's remove button in place when the cjk word is too long
-
-Only the Latin label of a chip gave way. A value that came in cjk and was wider than the chip still pushed the remove button of an input chip out of the chip's box, where it was neither painted nor reachable. The button now stands outside the part that gives way: the label is shortened first, a word that still does not fit is cut 6px before the button, and the button keeps its place at the end of the chip. Chips that fit are laid out as before.

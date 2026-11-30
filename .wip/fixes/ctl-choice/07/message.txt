@@ -1,3 +1,0 @@
-Keep the two cell words of KkSwitch out of its accessible name
-
-The words in the cells are ordinary texts inside the switch, so both merged into its label: a switch that was on was announced as "OFF ON AUX POWER, switch, on", and a bare one had no name but "OFF ON". The track is now excluded from semantics. A screen reader is told the label beside it, and the state by the toggled flag that was there already.

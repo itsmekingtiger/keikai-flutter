@@ -62,3 +62,14 @@ First release.
   readers, under a semantics node of the matrix's own.
 * A `KkSequence` step keeps its state and time columns when they are empty,
   so the state words of all steps line up.
+* A `KkSegmented` that is too wide for its parent stays inside its frame:
+  the widest segments give way and their labels are cut. In it and in
+  `KkRadioGroup`, arrow keys held with Alt, Ctrl or Meta are left to the
+  app, and the option a key moves to is scrolled into view.
+* `KkChip.semanticLabel` replaces the words of the chip for screen readers
+  instead of being read with them, and the remove button of an input chip
+  stays in the chip when its words are too long.
+* `KkSwitch` sets its two cell words in capitals and keeps them out of its
+  accessible name, so a switch without `label` or `cjk` needs a
+  `semanticLabel`; a word of your own in the lit cell is read as its value.
+* The chosen option of a disabled `KkRadioGroup` keeps its signal outline.

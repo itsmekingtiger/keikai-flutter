@@ -1,3 +1,0 @@
-Let KkChip's label give way so the remove button stays in the chip
-
-A chip that was offered less width than its content kept the label at its natural width, so the row was cut mid-glyph and the remove button of an input chip landed outside the chip's box, where it was neither painted nor reachable by a pointer. The label is now the flexible part of the row and ends in an ellipsis. A chip that fits is laid out as before.

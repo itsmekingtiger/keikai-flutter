@@ -1,3 +1,0 @@
-Take KkSegmented's focus ring from what its segments report
-
-The control kept its own copy of the focus state, derived from the highlight mode alone, so the ring stayed after a mouse press, around a segment that was no longer the selected one, and a segment removed while focused left an index behind that drew the ring again when the count grew back. Each segment now passes on the focused state of its KkPressable and the overlay looks it up when it paints, so the ring shows and hides as on every other control and nothing is kept that can go stale.

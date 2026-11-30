@@ -1,3 +1,0 @@
-Read KkChip's semanticLabel instead of its words, not with them
-
-A chip passed its semantic label on without taking the visible text out of the semantics tree, so a screen reader was given both: "Add a note" and then "ADD NOTE". The words of the chip are now excluded when a semantic label is given, as on a button, a checkbox or a segment. The remove button of an input chip is left in and keeps its own name.

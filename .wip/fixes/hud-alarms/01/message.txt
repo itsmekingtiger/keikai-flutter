@@ -1,0 +1,3 @@
+Scale KkEmergency's plate down when the room is too low for it
+
+A plate taller than the screen (a phone held sideways, a low window, large system text) or than the box of an inline alarm was pinned to the top and ran off the bottom. Its actions were cut off and dead to presses there, so nothing could close an alarm that is not dismissible. The plate is laid out as before and, when it is taller than the room, scaled down as a whole and kept in the middle.

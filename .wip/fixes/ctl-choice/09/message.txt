@@ -1,3 +1,0 @@
-Set the cell words of KkSwitch in capitals
-
-The words in the two cells were drawn as they were typed, while the label beside the track is upper-cased. In the web system the whole switch is set in upper case and the cells only change the face, so their words are capitals too. Custom offLabel and onLabel words are now upper-cased like every other Latin label.

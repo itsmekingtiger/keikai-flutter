@@ -1,3 +1,0 @@
-Lay KkSegmented out again when a segment that gave way changes
-
-The row measured its segments by laying them out and then laid the wide ones out again at a fixed width. Only the last layout counts for the framework, and a box with a fixed size keeps a change of its content to itself, so after a label, the text scale or the lamps changed the row kept the widths it had worked out for the old content. The segments are now asked how large they would be and laid out once, with the constraints they end up with: a box that was asked reports the change whatever it is laid out with.

@@ -33,7 +33,8 @@
   "attack:flex": "done",
   "fix:box-layers": "done",
   "repair:flex": "stopped",
-  "attack:box-layers": "stopped"
+  "attack:box-layers": "done",
+  "repair:box-layers": "stopped"
  },
  "wf_8b33d8cd-073": {
   "repair:hud-panel": "done",
@@ -43,8 +44,9 @@
   "fix:ctl-choice": "done",
   "attack:ctl-choice": "done",
   "attack:hud-matrix-log": "done",
-  "repair:ctl-choice": "stopped",
+  "repair:ctl-choice": "done",
   "repair:hud-matrix-log": "done",
-  "fix:hud-alarms": "stopped"
+  "fix:hud-alarms": "stopped",
+  "fix:ctl-slider": "stopped"
  }
 }

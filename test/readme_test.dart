@@ -126,7 +126,7 @@ class _SetPointFormState extends State<SetPointForm> {
           ],
         ),
         KkSlider(cjk: '設定圧', en: 'set point', value: setPoint, onChanged: (double v) => setState(() => setPoint = v)),
-        KkSwitch(value: auto, onChanged: (bool v) => setState(() => auto = v)),
+        KkSwitch(value: auto, cjk: '自動', label: 'auto', onChanged: (bool v) => setState(() => auto = v)),
         KkRow(
           gap: 8,
           shrinkWrap: true,

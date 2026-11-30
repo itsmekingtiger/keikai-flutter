@@ -68,19 +68,19 @@ Each group goes fix, attack (a second agent tries to break the fixes), repair. S
 
 Landed on main (all three stages done): motion-core (14), scroll (6), flex (5 fixes, attack still owed),
 pressable (8), hud-readouts (10), theme-app (4), painting (15), and on 11-30 effects (6), grid (6),
-hud-panel (13), ctl-plates (9), tokens-colors (4), screen-split (14), text-frame (5, attack found nothing), hud-matrix-log (12);
+hud-panel (13), ctl-plates (9), tokens-colors (4), screen-split (14), text-frame (5, attack found nothing), hud-matrix-log (12), ctl-choice (15 + 2 by hand);
 goldens regenerated after each batch.
 
-Not landed, in WORK and in `$O/fixes` (state at 11-30 16:25 UTC, see section 11 for the running workflows):
+Not landed, in WORK and in `$O/fixes` (state at 11-30 16:35 UTC, see section 11 for the running workflows):
 
 | group | files | snapshots | done | next |
 | --- | --- | --- | --- | --- |
-| ctl-choice | lib/src/controls/segmented, chip, radio, switch | 01-09 fix, 10-15+ repair | fix, attack (6 problems) | repair running in fix-7b |
-| box-layers | lib/src/layout/box.dart, ... | 01-02 | fix | attack running in fix-7a lane 1, repair |
+| box-layers | lib/src/layout/box.dart, layers.dart | 01-02 | fix, attack (1 low problem) | repair running in fix-7a lane 1 |
 | flex | lib/src/layout/flex.dart | 01+ (repair of the five fixes on main) | fix (on main), attack (2 problems) | repair running in fix-7a lane 2 |
 | hud-alarms | lib/src/hud/... | none yet | - | fix running in fix-7b lane 1, attack, repair |
+| ctl-slider | lib/src/controls/slider.dart, ... | none yet | - | fix running in fix-7b lane 2, attack, repair |
 
-Not started: ctl-slider, ctl-feedback (fix-7b lane 2).
+Not started: ctl-feedback (fix-7b lane 2, after ctl-slider).
 Pending by hand: text-frame finding 132 (`$N/tf/pending-132`, see 11.2 and follow-up 11).
 
 Not reviewed at all: inputs, shell, charts, diagram, table. The find scripts are ready: `N/wf/keikai-find-3.js`
@@ -309,4 +309,28 @@ made by `test/example/capture_test.dart` with `--update-goldens` and `tool/assem
 - SDK notes from the agent: RenderShrinkWrappingViewport loops on scroll offset corrections (a correcting
   sliver must end the loop itself); a SliverFixedExtentList keeps a stale scrollExtent when items are added
   outside its built range.
+
+
+
+### 11.7 ctl-choice landed (16:32 UTC)
+
+- main = 576baec: ctl-choice 01-15 (.. 4572429), two edits by hand outside the group (9094936 log screen chip
+  name says the count, with a test in test/example/log_test.dart; fddf93d README sample switch gets cjk and
+  label, README.md + test/readme_test.dart), goldens (controls_sheet x2: chosen option of the disabled radio
+  group keeps the signal hexagon; checked against bundle.css 918 vs 922, specificity 0,4,0 over 0,3,0),
+  changelog. Analyze clean, 2,488 tests. Canvas at version 17 (Controls
+  `/_blob/21349d0796cc7133f01ae08df54c23ab`). WORK goldens, CHANGELOG, README and the example edits synced.
+- From the repair, for the follow-up list:
+  17. TextOverflow.ellipsis paints nothing when a one-line text has no room for one glyph plus the ellipsis
+      (about 15px in the 13px label face): KkChip's label, KkOptionLabel (checkbox, radio, switch) and some
+      30 other uses (button, fab, select, menu ...) go blank when held a little short. Idea: cut instead of an
+      ellipsis for labels of up to three glyphs, or one small render object that falls back to a cut where
+      the ellipsized line comes out empty.
+  18. After any change of lib/src/widgets/pressable.dart run test/controls/selection_test.dart:
+      _RenderSegmentRow asks its segments for their dry layout (a LayoutBuilder below a segment would assert).
+  19. A horizontal KkScroll exactly as tall as a KkSegmented clips its focus ring (example settings/log
+      screens); KkSwitch value is ignored by iOS for switch nodes (platform limit, document only).
+- box-layers (fix done, attack 1 low problem, repair running): its clip fix changes charts_sheet x2,
+  shell_sheet x2, table_sheet x2 and probably app_log and hud_sheet by single pixel rows (a clipped, bordered
+  box no longer lets its child cover the border's half-covered inner row).
 

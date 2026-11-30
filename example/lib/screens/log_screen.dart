@@ -187,7 +187,7 @@ class _LogScreenState extends State<LogScreen> {
         KkChip chip(KkLevel? level) => KkChip.filter(
           label: '${level?.word ?? 'INFO'} ${kkFixed(count(level), digits: 2)}',
           selected: _levels.contains(level),
-          semanticLabel: 'Show ${level?.word ?? 'INFO'} lines',
+          semanticLabel: 'Show ${level?.word ?? 'INFO'} lines, ${count(level)}',
           onSelected: (bool on) => setState(() => on ? _levels.add(level) : _levels.remove(level)),
         );
 
