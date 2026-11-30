@@ -66,6 +66,17 @@ void main() {
     expectClean(tester, 'chips');
   });
 
+  testWidgets('a level chip tells screen readers how many lines it stands for', (WidgetTester tester) async {
+    final SemanticsHandle handle = tester.ensureSemantics();
+    await pumpApp(tester, route: '/log');
+    final int nominal = _entries(tester).where((KkLogEntry e) => e.level == KkLevel.nominal).length;
+    expect(nominal, greaterThan(0));
+    // The chip draws the count, and its accessible name replaces what it draws: the name has to say the count.
+    expect(find.bySemanticsLabel('Show NOMINAL lines, $nominal'), findsOneWidget);
+    expect(find.bySemanticsLabel('Show NOMINAL lines'), findsNothing);
+    handle.dispose();
+  });
+
   testWidgets('search narrows by source and by message', (WidgetTester tester) async {
     await pumpApp(tester, route: '/log');
     await tester.enterText(find.byType(EditableText).first, 'sec-09');
