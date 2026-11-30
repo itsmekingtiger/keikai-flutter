@@ -431,6 +431,25 @@ class RenderKkGlitch extends RenderProxyBox {
   static const List<double> _skewStops = <double>[0, 0.2, 0.4, 1];
   static const List<double> _skew = <double>[0, -5, 0, 0];
 
+  // clip-path: none at 0%, inset(12% 0 52% 0) at 40%, inset(58% 0 9% 0) at
+  // 60%, none from 80% on. The keyframe at 20% does not name it.
+  static const List<double> _sliceStops = <double>[0.4, 0.6];
+  static const List<double> _sliceTop = <double>[0.12, 0.58];
+  static const List<double> _sliceBottom = <double>[0.52, 0.09];
+
+  /// Whether a slice is cut out of the child at [g] (0 to 1) of the glitch.
+  ///
+  /// From the keyframe of the first slice to that of the second there always
+  /// is one. `none` and a slice cannot be blended, so in the five steps from
+  /// one to the other the first of the two stays until the steps are half
+  /// way: the first slice comes at 24%, three steps into the stretch from 0%
+  /// to 40%, and the last one goes at 72%.
+  static bool _sliced(double g) {
+    if (g < 0.4) return kkStepDown(g / 0.4, 5) >= 0.5;
+    if (g < 0.6) return true;
+    return g < 0.8 && kkStepDown((g - 0.6) / 0.2, 5) < 0.5;
+  }
+
   final LayerHandle<TransformLayer> _transformLayer = LayerHandle<TransformLayer>();
   final LayerHandle<ClipRectLayer> _clipLayer = LayerHandle<ClipRectLayer>();
 
@@ -448,17 +467,20 @@ class RenderKkGlitch extends RenderProxyBox {
     final double g = (p * 7 / 5).clamp(0.0, 1.0);
     final double dx = kkKeyframes(g, _stops, _shift, steps: 5);
     final double skew = kkKeyframes(g, _skewStops, _skew, steps: 5) * math.pi / 180;
-    // The slice that is cut out of the child. Outside the two slices nothing
-    // is clipped (clip-path: none), so a glow or a bracket that the child
-    // paints beyond its box stays in sight.
-    final Rect? clip;
-    if (g >= 0.3 && g < 0.5) {
-      clip = Rect.fromLTRB(0, size.height * 0.12, size.width, size.height * (1 - 0.52));
-    } else if (g >= 0.5 && g < 0.7) {
-      clip = Rect.fromLTRB(0, size.height * 0.58, size.width, size.height * (1 - 0.09));
-    } else {
-      clip = null;
-    }
+    // The slice that is cut out of the child: what lies between an inset from
+    // its top and one from its bottom. Like the transform it goes from one
+    // keyframe to the next in five steps, so the first slice moves down to
+    // the second. Where there is no slice nothing is clipped (clip-path:
+    // none), so a glow or a bracket that the child paints beyond its box
+    // stays in sight.
+    final Rect? clip = _sliced(g)
+        ? Rect.fromLTRB(
+            0,
+            size.height * kkKeyframes(g, _sliceStops, _sliceTop, steps: 5),
+            size.width,
+            size.height * (1 - kkKeyframes(g, _sliceStops, _sliceBottom, steps: 5)),
+          )
+        : null;
     // The skew is about the centre of the box, where CSS has its transform
     // origin: the middle row only shifts, the rows above and below it lean to
     // opposite sides.

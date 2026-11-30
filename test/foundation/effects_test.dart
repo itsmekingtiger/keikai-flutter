@@ -440,5 +440,70 @@ void main() {
         expect(glitched(Offset(edge.value + 3, row)), white, reason: 'in the bar in row ${edge.key}');
       }
     });
+
+    testChecked('cuts its slices when and where kk-glitch does', (WidgetTester tester) async {
+      Widget build(Object trigger) =>
+          KkGlitch(trigger: trigger, flash: false, child: const SizedBox(width: 200, height: 100));
+      await pumpKk(tester, build(0), motion: true);
+      await tester.pumpWidget(kkHarness(build(1), motion: true));
+      // clip-path in kk-glitch is none at 0%, inset(12% 0 52% 0) at 40%, inset(58% 0 9% 0) at 60% and none from 80%
+      // on; the keyframe at 20% does not name it. From each of these to the next it is played with steps(5, end).
+      // None and an inset cannot be blended, so one takes over from the other when the steps between them pass a
+      // half: at 24% and at 72%. Two insets can, so the slice goes down from the first to the second in five steps.
+      // Over the 0.5s that is, in ms from, ms to, inset from the top and inset from the bottom:
+      const List<(int, int, double, double)> slices = <(int, int, double, double)>[
+        (120, 220, 12, 52),
+        (220, 240, 21.2, 43.4),
+        (240, 260, 30.4, 34.8),
+        (260, 280, 39.6, 26.2),
+        (280, 300, 48.8, 17.6),
+        (300, 360, 58, 9),
+      ];
+      for (int ms = 5; ms <= 520; ms += 5) {
+        await tester.pump(_ms(5));
+        Rect? slice;
+        for (final (int from, int to, double top, double bottom) in slices) {
+          if (ms >= from && ms < to) slice = Rect.fromLTRB(0, top, 200, 100 - bottom);
+        }
+        expect(
+          _glitchFrame(tester).clip,
+          slice == null ? isNull : rectMoreOrLessEquals(slice, epsilon: 1e-9),
+          reason: 'at ${ms}ms',
+        );
+      }
+    });
+
+    for (final bool composited in <bool>[false, true]) {
+      final String child = composited ? 'a child with a layer of its own' : 'its child';
+      testChecked('shows only the slice of $child', (WidgetTester tester) async {
+        // A white square of 100 at (20, 20) on black.
+        const Widget square = KkBox(width: 100, height: 100, fill: Color(0xFFFFFFFF));
+        Widget build(Object trigger) => RepaintBoundary(
+          key: _shot,
+          child: KkBox(
+            width: 140,
+            height: 140,
+            fill: const Color(0xFF000000),
+            alignment: Alignment.center,
+            child: KkGlitch(
+              trigger: trigger,
+              flash: false,
+              child: composited ? const RepaintBoundary(child: square) : square,
+            ),
+          ),
+        );
+        const Color black = Color(0xFF000000);
+        const Color white = Color(0xFFFFFFFF);
+        await pumpKk(tester, build(0), motion: true);
+        await tester.pumpWidget(kkHarness(build(1), motion: true));
+        // Half way through, the slice is on its way down: rows 30.4 to 65.2 of the square.
+        await tester.pump(_ms(250));
+        final Color Function(Offset at) seen = await _shoot(tester);
+        expect(seen(const Offset(70, 20 + 27)), black, reason: 'above the slice');
+        expect(seen(const Offset(70, 20 + 33)), white, reason: 'the top of the slice');
+        expect(seen(const Offset(70, 20 + 62)), white, reason: 'the bottom of the slice');
+        expect(seen(const Offset(70, 20 + 68)), black, reason: 'below the slice');
+      });
+    }
   });
 }
