@@ -208,34 +208,39 @@ class KkButton extends StatelessWidget {
           // icon on its own stays centred).
           padding: EdgeInsets.only(left: lead != null && !iconOnly ? pad - m.space1 : pad, right: pad),
           alignment: expand ? Alignment.center : null,
-          child: KkWholeWidth(
-            child: KkRow(
-              shrinkWrap: true,
-              main: KkMainAlign.center,
-              gap: m.space2,
-              clip: Clip.hardEdge,
-              children: <Widget>[
-                if (lead != null) KkIcon(lead, size: iconSize, color: ink),
-                if (custom != null)
-                  KkFlexible(
-                    child: DefaultTextStyle(
-                      style: theme.type.label(type, spacingEm: 0.08, color: ink),
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      child: custom,
-                    ),
-                  )
-                else ...<Widget>[
-                  if (cjkWord != null && cjkWord.isNotEmpty)
-                    KkText.cjk(cjkWord, size: cjkType, color: ink, squeeze: 0.8),
-                  if (text != null && text.isNotEmpty)
+          child: KkTextScaleLimit(
+            // Inside the outline of the plate.
+            height: height - 2 * m.stroke1,
+            fontSize: type > cjkType ? type : cjkType,
+            child: KkWholeWidth(
+              child: KkRow(
+                shrinkWrap: true,
+                main: KkMainAlign.center,
+                gap: m.space2,
+                clip: Clip.hardEdge,
+                children: <Widget>[
+                  if (lead != null) KkIcon(lead, size: iconSize, color: ink),
+                  if (custom != null)
                     KkFlexible(
-                      child: KkText.en(text, size: type, spacing: 0.08, color: ink, overflow: TextOverflow.ellipsis),
-                    ),
+                      child: DefaultTextStyle(
+                        style: theme.type.label(type, spacingEm: 0.08, color: ink),
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        child: custom,
+                      ),
+                    )
+                  else ...<Widget>[
+                    if (cjkWord != null && cjkWord.isNotEmpty)
+                      KkText.cjk(cjkWord, size: cjkType, color: ink, squeeze: 0.8),
+                    if (text != null && text.isNotEmpty)
+                      KkFlexible(
+                        child: KkText.en(text, size: type, spacing: 0.08, color: ink, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  if (trail != null) KkIcon(trail, size: iconSize, color: ink),
                 ],
-                if (trail != null) KkIcon(trail, size: iconSize, color: ink),
-              ],
+              ),
             ),
           ),
         );

@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import '../foundation/colors.dart';
+import '../foundation/theme.dart';
 import '../layout/box.dart';
 import '../painting/shapes.dart';
 import '../widgets/pressable.dart';
@@ -210,5 +211,43 @@ class RenderKkWholeWidth extends RenderProxyBox {
     }
     c.layout(constraints, parentUsesSize: true);
     size = constraints.constrain(Size(_whole(c.size.width), c.size.height));
+  }
+}
+
+/// Lets the text below it grow with the user's text size only as far as a
+/// plate of fixed height has room for it.
+///
+/// A badge is 16px high and a tag 22px, whatever text size is set on the
+/// device. Text that followed the setting all the way would be cut off at the
+/// bottom from about one and a half times the normal size. Below this widget
+/// it grows until one line is [height] high and stays there. The plate keeps
+/// its height, so the setting changes how wide a plate is and nothing else.
+///
+/// The type scale of the theme is counted in: on a wall display, where every
+/// font size is larger to begin with, there is less left for the setting. A
+/// type scale that is too large for the plate on its own is held to the plate
+/// in the same way.
+class KkTextScaleLimit extends StatelessWidget {
+  const KkTextScaleLimit({super.key, required this.height, required this.fontSize, required this.child});
+
+  /// The room for one line: the height of the plate inside its border.
+  final double height;
+
+  /// The largest font size in the plate, in px before the theme's type scale.
+  /// The lines are as high as their font size.
+  final double fontSize;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final MediaQueryData? media = MediaQuery.maybeOf(context);
+    // Without a media query there is no text size setting to hold back.
+    if (media == null) return child;
+    final double size = fontSize * KeikaiTheme.of(context).type.scale;
+    if (size <= 0 || height <= 0) return child;
+    return MediaQuery(
+      data: media.copyWith(textScaler: media.textScaler.clamp(maxScaleFactor: height / size)),
+      child: child,
+    );
   }
 }

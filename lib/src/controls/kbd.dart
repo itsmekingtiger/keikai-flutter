@@ -39,13 +39,17 @@ class KkKbd extends StatelessWidget {
         right: thin,
         bottom: KkSide(edge, width: m.stroke2),
       ),
-      child: KkWholeWidth(
-        child: KkRow(
-          shrinkWrap: true,
-          clip: Clip.hardEdge,
-          children: <Widget>[
-            KkText.num(text, size: 10, weight: FontWeight.w600, spacing: 0.04, color: color ?? c.inkDim),
-          ],
+      child: KkTextScaleLimit(
+        height: 18 - m.stroke1 - m.stroke2,
+        fontSize: 10,
+        child: KkWholeWidth(
+          child: KkRow(
+            shrinkWrap: true,
+            clip: Clip.hardEdge,
+            children: <Widget>[
+              KkText.num(text, size: 10, weight: FontWeight.w600, spacing: 0.04, color: color ?? c.inkDim),
+            ],
+          ),
         ),
       ),
     );

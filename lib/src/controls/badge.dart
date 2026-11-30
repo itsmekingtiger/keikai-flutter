@@ -73,21 +73,25 @@ class KkBadge extends StatelessWidget {
           minWidth: 16,
           height: 16,
           padding: EdgeInsets.symmetric(horizontal: m.space1),
-          child: KkWholeWidth(
-            child: KkRow(
-              shrinkWrap: true,
-              main: KkMainAlign.center,
-              clip: Clip.hardEdge,
-              children: <Widget>[
-                KkText.num(
-                  text,
-                  size: 10,
-                  weight: FontWeight.w600,
-                  color: onColor ?? c.onFill,
-                  // Tabular figures only: a badge's zero is not slashed.
-                  style: const TextStyle(fontFeatures: <FontFeature>[FontFeature.tabularFigures()]),
-                ),
-              ],
+          child: KkTextScaleLimit(
+            height: 16,
+            fontSize: 10,
+            child: KkWholeWidth(
+              child: KkRow(
+                shrinkWrap: true,
+                main: KkMainAlign.center,
+                clip: Clip.hardEdge,
+                children: <Widget>[
+                  KkText.num(
+                    text,
+                    size: 10,
+                    weight: FontWeight.w600,
+                    color: onColor ?? c.onFill,
+                    // Tabular figures only: a badge's zero is not slashed.
+                    style: const TextStyle(fontFeatures: <FontFeature>[FontFeature.tabularFigures()]),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

@@ -771,4 +771,134 @@ void main() {
       expect(tester.getSize(find.text('ACKNOWLEDGE')).width, natural, reason: 'the label is not cut short');
     });
   });
+
+  group('text the user has enlarged stays inside a plate of fixed height', () {
+    /// The plates of this family, under a system text size of [scale].
+    Widget plates(double scale) => Builder(
+      builder: (BuildContext context) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+        child: KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          gap: 8,
+          children: <Widget>[
+            const KkBadge(count: 8),
+            const KkKbd('F5'),
+            const KkStatusTag.status(KkLevel.critical),
+            const KkStatusTag.status(KkLevel.critical, size: KkStatusTagSize.lg),
+            KkButton(label: 'engage', cjk: '起動', size: KkButtonSize.sm, onPressed: () {}),
+            KkButton(label: 'engage', cjk: '起動', onPressed: () {}),
+            KkButton(label: 'engage', cjk: '起動', size: KkButtonSize.lg, onPressed: () {}),
+            KkButton(onPressed: () {}, child: const KkText('T-00:42')),
+            KkFab.extended(label: 'new', onPressed: () {}),
+          ],
+        ),
+      ),
+    );
+
+    /// The height of the line of every text on screen, by what it says. A
+    /// text that is cut off at the bottom fails the test.
+    Map<String, double> lines(WidgetTester tester, {required String reason}) {
+      final Map<String, double> heights = <String, double>{};
+      for (final RenderParagraph text in tester.renderObjectList<RenderParagraph>(find.byType(RichText))) {
+        final String said = text.text.toPlainText();
+        expect(
+          text.size.height,
+          greaterThanOrEqualTo(text.textSize.height - 0.001),
+          reason: '"$said" is ${text.textSize.height} high and is given ${text.size.height}, $reason',
+        );
+        heights.putIfAbsent(said, () => text.textSize.height);
+      }
+      return heights;
+    }
+
+    void expectHeights(WidgetTester tester) {
+      expect(tester.getSize(find.byType(KkBadge)).height, 16);
+      expect(tester.getSize(find.byType(KkKbd)).height, 18);
+      expect(tester.getSize(find.byType(KkStatusTag).at(0)).height, 22);
+      expect(tester.getSize(find.byType(KkStatusTag).at(1)).height, 28);
+      expect(tester.getSize(find.byType(KkButton).at(0)).height, 28);
+      expect(tester.getSize(find.byType(KkButton).at(1)).height, 36);
+      expect(tester.getSize(find.byType(KkButton).at(2)).height, 48);
+      expect(tester.getSize(find.byType(KkFab)).height, 48);
+    }
+
+    // 2 is the largest text size on Android; the accessibility sizes of iOS
+    // go up to 3.1.
+    for (final double scale in <double>[1, 1.3, 1.6, 2, 3.1]) {
+      testChecked('nothing is cut at $scale times the text size, and the plates keep their height', (
+        WidgetTester tester,
+      ) async {
+        await pumpKk(tester, plates(scale));
+        expect(tester.takeException(), isNull);
+        lines(tester, reason: 'at $scale times the text size');
+        expectHeights(tester);
+      });
+    }
+
+    testWidgets('the text grows with the setting until it fills the plate', (WidgetTester tester) async {
+      await pumpKk(tester, plates(1));
+      final Map<String, double> normal = lines(tester, reason: 'at the normal text size');
+      expect(normal['8'], 10);
+      expect(normal['F5'], 10);
+      expect(normal['CRITICAL'], 12);
+      expect(normal['ENGAGE'], 13);
+
+      await pumpKk(tester, plates(1.3));
+      final Map<String, double> larger = lines(tester, reason: 'at 1.3 times the text size');
+      for (final MapEntry<String, double> line in normal.entries) {
+        expect(larger[line.key], greaterThan(line.value), reason: '"${line.key}" follows the setting');
+      }
+
+      // One line is as high as the plate is inside its border, and no higher.
+      await pumpKk(tester, plates(3.1));
+      final Map<String, double> largest = lines(tester, reason: 'at 3.1 times the text size');
+      expect(largest['8'], 16);
+      expect(largest['F5'], 15);
+      expect(largest['CRITICAL'], 20);
+      // A button is 28, 36 or 48 high with a 1px outline. The 14px cjk word of
+      // the small one fills its 26px, and the 13px label beside it follows.
+      expect(largest['起動'], 26);
+      expect(largest['ENGAGE'], closeTo(26 * 13 / 14, 0.5));
+      expect(largest['T-00:42'], 34);
+      expect(largest['NEW'], 48);
+    });
+
+    testWidgets('the type scale of the theme counts as well', (WidgetTester tester) async {
+      // Wall displays: every font size times 1.25. A badge then has room for
+      // 16 / 12.5 times the text size.
+      const KeikaiThemeData wall = KeikaiThemeData(type: KkTypography(scale: 1.25));
+      await pumpKk(tester, plates(1), theme: wall);
+      expect(lines(tester, reason: 'on a wall display')['8'], closeTo(12.5, 0.5));
+      await pumpKk(tester, plates(1.5), theme: wall);
+      final Map<String, double> large = lines(tester, reason: 'on a wall display at 1.5 times the text size');
+      expect(large['8'], 16);
+      expect(large['F5'], 15);
+      expectHeights(tester);
+
+      // A type scale too large for a plate on its own: the text is held to
+      // the plate rather than cut.
+      await pumpKk(tester, plates(1), theme: const KeikaiThemeData(type: KkTypography(scale: 2)));
+      expect(lines(tester, reason: 'at twice the type scale')['8'], 16);
+    });
+
+    testWidgets('a plate without a media query above it is built as before', (WidgetTester tester) async {
+      await pumpRaw(
+        tester,
+        KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          children: <Widget>[
+            const KkBadge(count: 8),
+            const KkKbd('F5'),
+            const KkStatusTag('standby'),
+            KkButton(label: 'engage', onPressed: () {}),
+            KkFab.extended(label: 'new', onPressed: () {}),
+          ],
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(lines(tester, reason: 'without a media query')['8'], 10);
+    });
+  });
 }
