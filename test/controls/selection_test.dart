@@ -347,6 +347,143 @@ void main() {
       }
     });
 
+    testChecked('segments that need more width than there is give way and stay in the frame', (
+      WidgetTester tester,
+    ) async {
+      const List<KkSegment<String>> modes = <KkSegment<String>>[
+        KkSegment<String>(value: 'auto', cjk: '自動', label: 'auto'),
+        KkSegment<String>(value: 'standby', cjk: '平時', label: 'standby'),
+        KkSegment<String>(value: 'alert', cjk: '警報', label: 'alert'),
+        KkSegment<String>(value: 'drill', cjk: '訓練', label: 'drill'),
+      ];
+      final List<String> changes = <String>[];
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 300,
+          alignment: Alignment.topLeft,
+          child: KkSegmented<String>(segments: modes, value: 'auto', onChanged: changes.add),
+        ),
+      );
+      final Rect frame = tester.getRect(find.byType(KkSegmented<String>));
+      expect(frame.size, const Size(300, 32));
+      // Each of the four needs more than a quarter of the 298px inside the outline, so each gets a quarter.
+      double left = frame.left + 1;
+      for (final String label in <String>['AUTO', 'STANDBY', 'ALERT', 'DRILL']) {
+        final Rect segment = tester.getRect(find.ancestor(of: find.text(label), matching: find.byType(KkBox)).first);
+        expect(segment.left, moreOrLessEquals(left, epsilon: 0.01), reason: label);
+        expect(segment.width, moreOrLessEquals(74.5, epsilon: 0.01), reason: label);
+        left = segment.right;
+        // The label is the part that gives way, 12px before the end of the segment as ever.
+        final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text(label));
+        expect(text.overflow, TextOverflow.ellipsis, reason: label);
+        expect(text.size.width, lessThan(text.getMaxIntrinsicWidth(double.infinity)), reason: label);
+        expect(segment.right - tester.getRect(find.text(label)).right, moreOrLessEquals(12, epsilon: 0.01));
+      }
+      expect(left, moreOrLessEquals(frame.right - 1, epsilon: 0.01), reason: 'the last one ends at the outline');
+      // The lamp and the word before the label are whole.
+      final Rect drill = tester.getRect(find.ancestor(of: find.text('DRILL'), matching: find.byType(KkBox)).first);
+      expect(tester.getRect(find.text('訓練')).right, lessThan(tester.getRect(find.text('DRILL')).left));
+      await tester.tapAt(drill.center);
+      expect(changes, <String>['drill']);
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked('only the widest segments give way, and none when there is room', (WidgetTester tester) async {
+      const List<KkSegment<String>> shows = <KkSegment<String>>[
+        KkSegment<String>(value: 'all', label: 'all'),
+        KkSegment<String>(value: 'up', label: 'nominal'),
+        KkSegment<String>(value: 'trouble', label: 'trouble'),
+        KkSegment<String>(value: 'offline', label: 'offline'),
+      ];
+      const List<String> labels = <String>['ALL', 'NOMINAL', 'TROUBLE', 'OFFLINE'];
+      Widget build(double? width) => KkBox(
+        width: width,
+        alignment: Alignment.topLeft,
+        child: KkSegmented<String>(segments: shows, value: 'all', onChanged: (String v) {}),
+      );
+      List<double> widths() => <double>[for (final String label in labels) _boxAround(tester, label).size.width];
+
+      await pumpKk(tester, build(null));
+      final List<double> own = widths();
+      final double needed = tester.getSize(find.byType(KkSegmented<String>)).width;
+      expect(needed, moreOrLessEquals(own.reduce((double a, double b) => a + b) + 2, epsilon: 0.01));
+
+      // With exactly the width it needs, and with more, nothing changes.
+      await pumpKk(tester, build(needed));
+      expect(widths(), own);
+      // A column stretches the frame; the segments keep their widths at its start.
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 600,
+          child: KkColumn(
+            shrinkWrap: true,
+            children: <Widget>[KkSegmented<String>(segments: shows, value: 'all', onChanged: (String v) {})],
+          ),
+        ),
+      );
+      expect(tester.getSize(find.byType(KkSegmented<String>)).width, 600);
+      expect(widths(), own);
+
+      // 30px short: the short one keeps its width, the three long ones share the rest equally.
+      await pumpKk(tester, build(needed - 30));
+      final List<double> tight = widths();
+      expect(tester.getSize(find.byType(KkSegmented<String>)).width, moreOrLessEquals(needed - 30, epsilon: 0.01));
+      expect(tight[0], own[0], reason: 'ALL fits as it is');
+      final double share = (needed - 30 - 2 - own[0]) / 3;
+      for (int i = 1; i < 4; i++) {
+        expect(own[i], greaterThan(share), reason: labels[i]);
+        expect(tight[i], moreOrLessEquals(share, epsilon: 0.01), reason: labels[i]);
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked('expand: the shares stay equal when the labels need more, and the labels give way', (
+      WidgetTester tester,
+    ) async {
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 202,
+          height: 40,
+          child: KkSegmented<String>(
+            segments: _ranges,
+            value: '6h',
+            expand: true,
+            lamp: false,
+            onChanged: (String v) {},
+          ),
+        ),
+      );
+      // The box fixes the height as well: 38px segments inside the outline.
+      expect(tester.getSize(find.byType(KkSegmented<String>)), const Size(202, 40));
+      for (final String label in <String>['1H', '6H', '24H', '7D']) {
+        expect(_boxAround(tester, label).size, const Size(50, 38), reason: label);
+      }
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 122,
+          child: KkSegmented<String>(
+            segments: _ranges,
+            value: '6h',
+            expand: true,
+            lamp: false,
+            onChanged: (String v) {},
+          ),
+        ),
+      );
+      for (final String label in <String>['1H', '6H', '24H', '7D']) {
+        expect(_boxAround(tester, label).size.width, 30, reason: label);
+      }
+      // 30px less the 22px of padding leave 8px for a label: '24H' does not fit and ends in an ellipsis.
+      final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text('24H'));
+      expect(text.size.width, moreOrLessEquals(8, epsilon: 0.01));
+      expect(text.didExceedMaxLines, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('a hovered idle segment turns bg-300 with ink text', (WidgetTester tester) async {
       await pumpKk(
         tester,
