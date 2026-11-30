@@ -1399,5 +1399,32 @@ void main() {
       );
       handle.dispose();
     });
+
+    testWidgets('accessibility is told the label and the state, not the words in the cells', (
+      WidgetTester tester,
+    ) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      await pumpKk(
+        tester,
+        KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          children: <Widget>[
+            KkSwitch(value: true, label: 'aux power', cjk: '補助電源', onChanged: (bool v) {}),
+            KkSwitch(value: false, offLabel: 'safe', onLabel: 'armed', label: 'master arm', onChanged: (bool v) {}),
+            KkSwitch(value: false, onChanged: (bool v) {}),
+          ],
+        ),
+      );
+      SemanticsNode node(int i) => tester.getSemantics(find.byType(KkSwitch).at(i));
+      // Both words are always there, so they say nothing about the state. That is what "toggled" is for.
+      expect(
+        node(0),
+        isSemantics(label: '補助電源\nAUX POWER', hasToggledState: true, isToggled: true, hasTapAction: true),
+      );
+      expect(node(1), isSemantics(label: 'MASTER ARM', hasToggledState: true, isToggled: false));
+      expect(node(2), isSemantics(label: '', hasToggledState: true, isToggled: false, hasTapAction: true));
+      handle.dispose();
+    });
   });
 }
