@@ -53,3 +53,12 @@ First release.
   pixel ratio is not a whole number. Where it cannot move, keys, slider steps
   and drags leave the ratio alone, and assistive technology is told where
   the divider is, not the share it was given.
+* `KkDataLog` with `autoScroll` starts at its newest line and stays on it as
+  lines arrive, placed inside the layout: no scroll is reported, so the
+  scrollbar thumb stays away while the log follows, and a reader who has
+  scrolled away is left where they are. Equal lines without a
+  `KkLogEntry.id` count as separate lines.
+* The cells of `KkHexMatrix` are taken in list order by Tab and by screen
+  readers, under a semantics node of the matrix's own.
+* A `KkSequence` step keeps its state and time columns when they are empty,
+  so the state words of all steps line up.
