@@ -8,11 +8,11 @@ import '../foundation/motion.dart';
 import '../foundation/theme.dart';
 import '../foundation/tokens.dart';
 import '../layout/box.dart';
-import '../layout/layers.dart';
 import '../motion/loops.dart';
 import '../painting/shapes.dart';
 import '../widgets/icon.dart';
 import '../widgets/pressable.dart';
+import 'badge.dart';
 import 'control_style.dart';
 
 /// The look of a [KkIconButton].
@@ -194,12 +194,7 @@ class KkIconButton extends StatelessWidget {
           ),
         );
         if (pinned == null) return plate;
-        return KkLayers(
-          children: <Widget>[
-            plate,
-            KkPositioned(top: -5, right: -7, child: IgnorePointer(child: pinned)),
-          ],
-        );
+        return KkBadgeAnchor(top: -5, right: -7, badge: pinned, child: plate);
       },
     );
   }
