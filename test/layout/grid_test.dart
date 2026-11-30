@@ -66,15 +66,28 @@ List<({int column, int span, double left, double right})> _placed(RenderKkGrid g
   return cells;
 }
 
+/// Where the last layout put every child of [grid] down its height: its
+/// first row and its top and bottom edges.
+List<({int row, double top, double bottom})> _placedRows(RenderKkGrid grid) {
+  final List<({int row, double top, double bottom})> cells = <({int row, double top, double bottom})>[];
+  for (RenderBox? child = grid.firstChild; child != null; child = grid.childAfter(child)) {
+    final KkGridParentData pd = child.parentData! as KkGridParentData;
+    cells.add((row: pd.row, top: pd.offset.dy, bottom: pd.offset.dy + child.size.height));
+  }
+  return cells;
+}
+
 /// Checks a laid out [_ruler]: its first row is the tracks of the grid. They
-/// start at the left edge and end at [width], [gutter] apart, and every other
-/// cell starts with its first track and ends with its last one. Returns the
-/// tracks.
+/// start at the left edge and end at [width], [gutter] apart (give or take
+/// [gutterSlack], where the gutter is not a whole number of pixels), and
+/// every other cell starts with its first track and ends with its last one.
+/// Returns the tracks.
 List<({int column, int span, double left, double right})> _expectTiled(
   RenderKkGrid grid,
   double width, {
   double gutter = 8,
   double tolerance = 0,
+  double? gutterSlack,
 }) {
   final String at = 'at width $width';
   final int columns = grid.resolvedColumns;
@@ -83,7 +96,10 @@ List<({int column, int span, double left, double right})> _expectTiled(
   for (int c = 0; c < columns; c++) {
     expect((tracks[c].column, tracks[c].span), (c, 1), reason: 'track $c $at');
     expect(tracks[c].right, greaterThanOrEqualTo(tracks[c].left), reason: 'track $c $at');
-    if (c > 0) expect(tracks[c].left - tracks[c - 1].right, closeTo(gutter, tolerance), reason: 'gutter $c $at');
+    if (c > 0) {
+      final double gap = tracks[c].left - tracks[c - 1].right;
+      expect(gap, closeTo(gutter, gutterSlack ?? tolerance), reason: 'gutter $c $at');
+    }
   }
   expect(tracks.first.left, 0, reason: at);
   expect(tracks.last.right, closeTo(width, tolerance), reason: at);
@@ -95,20 +111,39 @@ List<({int column, int span, double left, double right})> _expectTiled(
   return tracks;
 }
 
-/// The red channel of row [y] of what the repaint boundary [id] painted, one
-/// value for every pixel. With a [pixelRatio] the pixels, and [y], are those
-/// of a screen with that many device pixels to the logical pixel.
-Future<List<int>> _redRow(WidgetTester tester, String id, int y, {double pixelRatio = 1}) async {
+/// The red channel of what the repaint boundary [id] painted: of row [y], or
+/// of column [x], one value for every pixel. With a [pixelRatio] the pixels,
+/// and [y] or [x], are those of a screen with that many device pixels to the
+/// logical pixel.
+Future<List<int>> _redLine(WidgetTester tester, String id, {int? x, int? y, double pixelRatio = 1}) async {
   final RenderRepaintBoundary boundary = tester.renderObject<RenderRepaintBoundary>(byId(id));
   late ByteData bytes;
   late int width;
+  late int height;
   await tester.runAsync(() async {
     final ui.Image image = await boundary.toImage(pixelRatio: pixelRatio);
     width = image.width;
+    height = image.height;
     bytes = (await image.toByteData())!;
     image.dispose();
   });
-  return <int>[for (int x = 0; x < width; x++) bytes.getUint8((y * width + x) * 4)];
+  if (y != null) return <int>[for (int i = 0; i < width; i++) bytes.getUint8((y * width + i) * 4)];
+  return <int>[for (int i = 0; i < height; i++) bytes.getUint8((i * width + x!) * 4)];
+}
+
+/// The red channel of row [y] of what the repaint boundary [id] painted.
+Future<List<int>> _redRow(WidgetTester tester, String id, int y, {double pixelRatio = 1}) =>
+    _redLine(tester, id, y: y, pixelRatio: pixelRatio);
+
+/// The runs of lit pixels in [line]: where each starts, and its values.
+List<({int start, List<int> values})> _lit(List<int> line) {
+  final List<({int start, List<int> values})> runs = <({int start, List<int> values})>[];
+  for (int i = 0; i < line.length; i++) {
+    if (line[i] == 0) continue;
+    if (i == 0 || line[i - 1] == 0) runs.add((start: i, values: <int>[]));
+    runs.last.values.add(line[i]);
+  }
+  return runs;
 }
 
 /// Logs when its state is made and thrown away, and notes the stagger index
@@ -357,30 +392,140 @@ void main() {
       }
     });
 
-    testChecked('an overridden gutter stays exact between columns of whole pixels', (WidgetTester tester) async {
-      // 12 columns share 1000 − 11×4.5 = 950.5px.
+    testChecked('with a gutter of a fraction of a pixel the columns still start and end on whole pixels', (
+      WidgetTester tester,
+    ) async {
+      // 12 columns, one every (1000 + 4.5) / 12 = 83.71px. Each edge goes to the pixel nearest to its exact place, so
+      // the gutters are 4px in some places and 5px in others.
       final RenderKkGrid r = await _pump(tester, 1000, KkGrid(gutter: 4.5, children: _ruler(12)));
       final List<({int column, int span, double left, double right})> tracks = _expectTiled(
         r,
         1000,
         gutter: 4.5,
-        tolerance: 1e-9,
+        gutterSlack: 0.5,
       );
-      for (int c = 0; c < 11; c++) {
-        final double width = tracks[c].right - tracks[c].left;
-        expect(width, closeTo(width.roundToDouble(), 1e-9), reason: 'track $c');
-        expect(width, closeTo(950.5 / 12, 1));
+      expect(tracks.map((({int column, int span, double left, double right}) t) => t.left), <double>[
+        0,
+        84,
+        167,
+        251,
+        335,
+        419,
+        502,
+        586,
+        670,
+        753,
+        837,
+        921,
+      ]);
+      expect(tracks.map((({int column, int span, double left, double right}) t) => t.right), <double>[
+        79,
+        163,
+        247,
+        330,
+        414,
+        498,
+        581,
+        665,
+        749,
+        833,
+        916,
+        1000,
+      ]);
+    });
+
+    testChecked('rows start and end on whole pixels, whatever the gutter and the row unit', (
+      WidgetTester tester,
+    ) async {
+      List<Widget> rows() => <Widget>[for (int i = 0; i < 4; i++) _cell('r$i', span: 4, rows: 1)];
+      // Rows of 48px, 4.5px apart: one every 52.5px. The last one ends with the grid.
+      RenderKkGrid r = await _pump(tester, 400, KkGrid(gutter: 4.5, children: rows()));
+      expect(_placedRows(r).map((({int row, double top, double bottom}) c) => c.top), <double>[0, 53, 105, 158]);
+      expect(_placedRows(r).map((({int row, double top, double bottom}) c) => c.bottom), <double>[48, 101, 153, 205.5]);
+      expect(r.size.height, 4 * 48 + 3 * 4.5);
+      // Rows of 20.5px, 4px apart: one every 24.5px.
+      r = await _pump(tester, 400, KkGrid(rowUnit: 20.5, gutter: 4, children: rows()));
+      expect(_placedRows(r).map((({int row, double top, double bottom}) c) => c.top), <double>[0, 25, 49, 74]);
+      expect(_placedRows(r).map((({int row, double top, double bottom}) c) => c.bottom), <double>[21, 45, 70, 94]);
+      expect(r.size.height, 4 * 20.5 + 3 * 4);
+      // A cell of several rows starts with its first row and ends with its last one.
+      r = await _pump(
+        tester,
+        400,
+        KkGrid(
+          gutter: 4.5,
+          children: <Widget>[
+            _cell('a', span: 2, rows: 3),
+            _cell('b', span: 2, rows: 1),
+            _cell('c', span: 2, rows: 2),
+            _cell('d', span: 4, rows: 1),
+          ],
+        ),
+      );
+      expect(_placedRows(r), <({int row, double top, double bottom})>[
+        (row: 0, top: 0, bottom: 153),
+        (row: 0, top: 0, bottom: 48),
+        (row: 1, top: 53, bottom: 153),
+        (row: 3, top: 158, bottom: 205.5),
+      ]);
+    });
+
+    testChecked('with whole rows and gutters every row is where it always was', (WidgetTester tester) async {
+      for (final (double unit, double gutter) in <(double, double)>[(48, 8), (20, 4), (33, 0), (7, 13)]) {
+        final RenderKkGrid r = await _pump(
+          tester,
+          400,
+          KkGrid(
+            rowUnit: unit,
+            gutter: gutter,
+            children: <Widget>[for (int rows = 1; rows <= 6; rows++) _cell('r$rows', span: 4, rows: rows)],
+          ),
+        );
+        double top = 0;
+        final List<({int row, double top, double bottom})> cells = _placedRows(r);
+        for (int rows = 1; rows <= 6; rows++) {
+          expect(cells[rows - 1].top, top, reason: 'unit $unit, gutter $gutter');
+          expect(cells[rows - 1].bottom, top + rows * unit + (rows - 1) * gutter, reason: 'unit $unit, gutter $gutter');
+          top += rows * (unit + gutter);
+        }
+        expect(r.size.height, 21 * unit + 20 * gutter);
       }
     });
 
     testChecked('a grid with less room than a pixel a column never makes a cell of negative width', (
       WidgetTester tester,
     ) async {
-      for (final (double width, int columns) in <(double, int)>[(88.6, 12), (89.5, 12), (24.6, 4), (30, 4), (7, 4)]) {
+      for (final (double width, int columns) in <(double, int)>[
+        (88.6, 12),
+        (89.5, 12),
+        (24.6, 4),
+        (30, 4),
+        (7, 4),
+        // The gutters are closed up to a tenth, a fifth and three tenths of a pixel, and leave no room at all.
+        (2.3, 24),
+        (4.6, 24),
+        (0.3, 4),
+        (4.5, 16),
+      ]) {
         final RenderKkGrid r = await _pump(tester, width, KkGrid(columns: columns, children: _ruler(columns)));
         expect(tester.takeException(), isNull, reason: 'width $width');
+        // The gutters close up when there is no room for them, and each edge is still on a pixel: a gutter is the
+        // pixels between two edges that have moved by half a pixel at most.
         final double gutter = width < 8.0 * (columns - 1) ? width / (columns - 1) : 8;
-        _expectTiled(r, width, gutter: gutter, tolerance: 1e-9);
+        final List<({int column, int span, double left, double right})> tracks = _expectTiled(
+          r,
+          width,
+          gutter: gutter,
+          tolerance: 1e-9,
+          gutterSlack: 1,
+        );
+        for (int c = 0; c < columns; c++) {
+          final String which = 'track $c at width $width';
+          expect(tracks[c].left, anyOf(tracks[c].left.roundToDouble(), width), reason: which);
+          expect(tracks[c].right, anyOf(tracks[c].right.roundToDouble(), width), reason: which);
+          expect(tracks[c].right, lessThanOrEqualTo(width), reason: which);
+          if (c > 0) expect(tracks[c].left, greaterThanOrEqualTo(tracks[c - 1].right), reason: which);
+        }
       }
     });
 
@@ -412,6 +557,58 @@ void main() {
       ];
       expect(lit, <int>[0, 132, 141, 274, 283, 415, 424, 556, 565, 698, 707, 839]);
       expect(lit.map((int x) => row[x]), everyElement(255));
+    });
+
+    testChecked('with a gutter of a fraction of a pixel every 1px border is still one pixel at full strength', (
+      WidgetTester tester,
+    ) async {
+      const Color white = Color(0xFFFFFFFF);
+      await pumpRaw(
+        tester,
+        KeikaiTheme(
+          data: const KeikaiThemeData(),
+          child: RepaintBoundary(
+            key: const ValueKey<String>('paint'),
+            child: SizedBox(
+              width: 1000,
+              child: KkGrid(
+                gutter: 4.5,
+                children: <Widget>[
+                  for (int i = 0; i < 48; i++) KkCell(span: 1, rows: 1, child: KkBox(edges: KkEdges.line(white))),
+                ],
+              ),
+            ),
+          ),
+        ),
+        size: const Size(1000, 300),
+      );
+      // Half way down the first row: the left and right borders of twelve cells.
+      final List<({int start, List<int> values})> across = _lit(await _redRow(tester, 'paint', 24));
+      expect(across.map((({int start, List<int> values}) run) => run.start), <int>[
+        for (final (int left, int right) in <(int, int)>[
+          (0, 79),
+          (84, 163),
+          (167, 247),
+          (251, 330),
+          (335, 414),
+          (419, 498),
+          (502, 581),
+          (586, 665),
+          (670, 749),
+          (753, 833),
+          (837, 916),
+          (921, 1000),
+        ]) ...<int>[left, right - 1],
+      ]);
+      expect(across.map((({int start, List<int> values}) run) => run.values), everyElement(<int>[255]));
+      // Half way along the first column: the top and bottom borders of four cells.
+      final List<({int start, List<int> values})> down = _lit(await _redLine(tester, 'paint', x: 40));
+      expect(down.map((({int start, List<int> values}) run) => run.start), <int>[0, 47, 53, 100, 105, 152, 158, 204]);
+      expect(down.map((({int start, List<int> values}) run) => run.values), <List<int>>[
+        for (int i = 0; i < 7; i++) <int>[255],
+        // The grid is 205.5px tall: its last row ends with it, half way through a pixel.
+        <int>[128, 128],
+      ]);
     });
   });
 
@@ -472,6 +669,54 @@ void main() {
       },
     );
 
+    testChecked('a gutter and a row that are not whole numbers of device pixels give way, the cells do not', (
+      WidgetTester tester,
+    ) async {
+      // At a ratio of 1.1 the 8px gutter is 8.8 device pixels and the 48px row 52.8: each is a device pixel more in
+      // some places than in others. The second ratio is what a browser reports at a zoom of 110%.
+      for (final double ratio in <double>[1.1, 1.100000023841858, 1.3, 2.2, 0.9]) {
+        for (final double width in <double>[473, 840, 847, 1176, 1365]) {
+          final int columns = const KkMetrics().columnsFor(width);
+          final RenderKkGrid r = await _pumpAt(tester, ratio, width, KkGrid(children: _ruler(columns)));
+          final List<({int column, int span, double left, double right})> tracks = _expectTiled(
+            r,
+            width,
+            tolerance: 1e-9,
+            gutterSlack: 1 / ratio,
+          );
+          final double share = (width - 8 * (columns - 1)) / columns;
+          for (int c = 0; c < columns; c++) {
+            final String which = 'track $c at width $width and ratio $ratio';
+            final double left = tracks[c].left * ratio;
+            final double right = tracks[c].right * ratio;
+            expect(left, closeTo(left.roundToDouble(), 1e-9), reason: which);
+            expect(left, closeTo(c * (share + 8) * ratio, 0.5 + 1e-9), reason: which);
+            if (c == columns - 1) continue;
+            // The last track ends where the grid does, on a device pixel or not.
+            expect(right, closeTo(right.roundToDouble(), 1e-9), reason: which);
+            expect(right, closeTo(((c + 1) * (share + 8) - 8) * ratio, 0.5 + 1e-9), reason: which);
+            final double gap = tracks[c + 1].left * ratio - right;
+            expect(gap, anyOf(closeTo((8 * ratio).floorToDouble(), 1e-9), closeTo((8 * ratio).ceilToDouble(), 1e-9)));
+          }
+          for (final ({int row, double top, double bottom}) cell in _placedRows(r)) {
+            final String which = 'row ${cell.row} at width $width and ratio $ratio';
+            final double top = cell.top * ratio;
+            final double bottom = cell.bottom * ratio;
+            expect(top, closeTo(top.roundToDouble(), 1e-9), reason: which);
+            expect(top, closeTo(cell.row * 56 * ratio, 0.5 + 1e-9), reason: which);
+            // The cells of the ruler are one row tall. The last row ends where the grid does.
+            if (cell.row == r.resolvedRows - 1) {
+              expect(cell.bottom, closeTo(r.size.height, 1e-9), reason: which);
+            } else {
+              expect(bottom, closeTo(bottom.roundToDouble(), 1e-9), reason: which);
+              expect(bottom, closeTo((cell.row * 56 + 48) * ratio, 0.5 + 1e-9), reason: which);
+            }
+          }
+          expect(r.size.height, r.resolvedRows * 48 + (r.resolvedRows - 1) * 8);
+        }
+      }
+    });
+
     testChecked('at a whole ratio the lines stay on whole logical pixels', (WidgetTester tester) async {
       for (final double ratio in <double>[1, 2, 3, 4]) {
         final RenderKkGrid r = await _pumpAt(
@@ -504,7 +749,8 @@ void main() {
       WidgetTester tester,
     ) async {
       const Color white = Color(0xFFFFFFFF);
-      for (final double ratio in fractional) {
+      // At the last three ratios the gutter is not a whole number of device pixels either.
+      for (final double ratio in <double>[...fractional, 1.1, 1.3, 2.2]) {
         for (final double width in <double>[840, 1176, 1365]) {
           await _pumpAt(
             tester,
