@@ -1,5 +1,4 @@
 import 'package:flutter/rendering.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../foundation/colors.dart';
@@ -56,8 +55,9 @@ class KkLogEntry {
 /// A critical line sits on the deep alert colour. A line that was not in the
 /// list before wipes in on a signal ground that then clears (1s). The log
 /// fills a grid cell and scrolls inside it; on its own it is as tall as its
-/// lines, up to [maxHeight]. While the view is at the newest line it follows
-/// new lines as they arrive.
+/// lines, up to [maxHeight]. It shows its newest line from the start and
+/// follows new lines as they arrive, until the reader scrolls away from that
+/// end of the list: see [autoScroll].
 class KkDataLog extends StatefulWidget {
   const KkDataLog({
     super.key,
@@ -102,7 +102,14 @@ class KkDataLog extends StatefulWidget {
   /// log follows.
   final bool newestFirst;
 
-  /// Keep the newest line in view while the view is already at that end.
+  /// Keep the newest line in view. The log starts at the end of the list
+  /// that the newest line is at, and a view that is at that end stays on it
+  /// when lines arrive or the view changes size. Scrolling away from that end
+  /// lets go of it, by hand or with the [controller]; the log follows again
+  /// once the view is back at that end.
+  ///
+  /// With false the log starts at the top of the list and only moves when it
+  /// is scrolled.
   final bool autoScroll;
 
   /// Play the wipe on lines that are new to the list.
@@ -123,6 +130,11 @@ class KkDataLog extends StatefulWidget {
 class _KkDataLogState extends State<KkDataLog> {
   ScrollController? _own;
   final Set<Object> _fresh = <Object>{};
+
+  /// Whether the view is held at the newest line. It is from the start, lets go when the reader scrolls away
+  /// from that end of the list, and holds on again when the view is back there, scrolled or because the list
+  /// got shorter.
+  bool _held = true;
 
   ScrollController get _controller => widget.controller ?? (_own ??= ScrollController());
 
@@ -146,11 +158,39 @@ class _KkDataLogState extends State<KkDataLog> {
     return keys;
   }
 
-  bool _atNewestEnd() {
-    final ScrollController c = _controller;
-    if (!c.hasClients) return true;
-    final ScrollPosition p = c.position;
-    return widget.newestFirst ? p.pixels <= p.minScrollExtent + 1 : p.pixels >= p.maxScrollExtent - 1;
+  /// Whether a view with [metrics] shows the end of the list that the newest line is at.
+  bool _atNewestEnd(ScrollMetrics metrics) => widget.newestFirst
+      ? metrics.pixels <= metrics.minScrollExtent + 1
+      : metrics.pixels >= metrics.maxScrollExtent - 1;
+
+  /// Takes note of where the reader leaves the view: on the newest line or away from it.
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth == 0 && notification is ScrollUpdateNotification) {
+      _held = _atNewestEnd(notification.metrics);
+    }
+    return false;
+  }
+
+  /// Called after a layout that changed what the view shows or how far it can scroll: lines came or went, or
+  /// the view changed size. A view that is held at the newest line is brought back to it.
+  ///
+  /// This is also what sends a log to its newest line when it is first laid out. A scroll position knows how
+  /// far it can go only once it has been laid out, and tells so this way.
+  bool _onMetrics(ScrollMetricsNotification notification) {
+    if (notification.depth != 0) return false;
+    final ScrollMetrics metrics = notification.metrics;
+    if (_atNewestEnd(metrics)) {
+      // Also a view that was scrolled away, when lines went and the end of the list came to it.
+      _held = true;
+    } else if (!widget.autoScroll) {
+      _held = false;
+    } else if (_held) {
+      // The notification comes when the frame is over, so the view moves in the frame after the one that
+      // brought the line.
+      final ScrollPosition? position = notification.context.findAncestorStateOfType<ScrollableState>()?.position;
+      position?.jumpTo(widget.newestFirst ? metrics.minScrollExtent : metrics.maxScrollExtent);
+    }
+    return false;
   }
 
   @override
@@ -159,23 +199,12 @@ class _KkDataLogState extends State<KkDataLog> {
     if (identical(oldWidget.entries, widget.entries)) return;
     final Set<Object> before = <Object>{for (final KkLogEntry e in oldWidget.entries) _idOf(e)};
     final Set<Object> now = <Object>{for (final KkLogEntry e in widget.entries) _idOf(e)};
-    bool added = false;
-    for (final Object id in now) {
-      if (!before.contains(id)) {
-        added = true;
-        if (widget.animateNew) _fresh.add(id);
+    if (widget.animateNew) {
+      for (final Object id in now) {
+        if (!before.contains(id)) _fresh.add(id);
       }
     }
     _fresh.removeWhere((Object id) => !now.contains(id));
-    if (added && widget.autoScroll && _atNewestEnd()) {
-      SchedulerBinding.instance.addPostFrameCallback((Duration _) {
-        if (!mounted) return;
-        final ScrollController c = _controller;
-        if (!c.hasClients) return;
-        final ScrollPosition p = c.position;
-        c.jumpTo(widget.newestFirst ? p.minScrollExtent : p.maxScrollExtent);
-      });
-    }
   }
 
   @override
@@ -252,6 +281,10 @@ class _KkDataLogState extends State<KkDataLog> {
           onTap: widget.onEntryTap,
         );
       },
+    );
+    rows = NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: NotificationListener<ScrollMetricsNotification>(onNotification: _onMetrics, child: rows),
     );
     final double? max = widget.maxHeight;
     if (max != null) rows = KkBox(maxHeight: max, child: rows);

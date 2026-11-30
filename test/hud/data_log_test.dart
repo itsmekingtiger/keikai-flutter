@@ -137,9 +137,11 @@ void main() {
     );
     expect(tester.getSize(find.byType(KkDataLog)).height, 1 + 24 + 104 + 1);
     expect(controller.position.maxScrollExtent, 10 * 26 - 104);
-    expect(controller.offset, 0);
+    expect(controller.offset, 10 * 26 - 104, reason: 'the log starts at its newest line');
 
     // Not at the end: a new line does not move the view.
+    controller.jumpTo(0);
+    await tester.pump();
     rebuild(() => entries = <KkLogEntry>[...entries, _entry(10)]);
     await tester.pump();
     await tester.pump();
@@ -153,6 +155,175 @@ void main() {
     expect(controller.position.maxScrollExtent, 12 * 26 - 104);
     expect(controller.offset, controller.position.maxScrollExtent, reason: 'the log follows its newest line');
     expect(find.text('EVENT 11'), findsOneWidget);
+  });
+
+  testWidgets('a log first shown with more lines than fit starts at its newest line and follows it', (
+    WidgetTester tester,
+  ) async {
+    List<KkLogEntry> entries = <KkLogEntry>[for (int i = 0; i < 30; i++) _entry(i)];
+    double height = 130;
+    late StateSetter rebuild;
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkBox(
+            width: 600,
+            height: height,
+            child: KkDataLog(entries: entries),
+          );
+        },
+      ),
+    );
+    ScrollPosition position() => tester.state<ScrollableState>(find.byType(Scrollable)).position;
+    bool inView(String message) =>
+        find.text(message).evaluate().isNotEmpty &&
+        tester.getRect(find.byType(KkDataLog)).contains(tester.getCenter(find.text(message)));
+
+    // 130 less the two borders and the 24px header leaves room for four of the thirty lines.
+    expect(position().maxScrollExtent, 30 * 26 - 104);
+    expect(position().pixels, 30 * 26 - 104);
+    expect(inView('EVENT 29'), isTrue);
+    expect(find.text('EVENT 0'), findsNothing);
+
+    for (int i = 30; i < 40; i++) {
+      rebuild(() => entries = <KkLogEntry>[...entries, _entry(i)]);
+      await tester.pump();
+    }
+    await tester.pump();
+    expect(position().maxScrollExtent, 40 * 26 - 104);
+    expect(position().pixels, 40 * 26 - 104);
+    expect(inView('EVENT 39'), isTrue);
+
+    // The view gets shorter, and the end of the list moves with that: the log stays on its newest line.
+    rebuild(() => height = 104);
+    await tester.pump();
+    await tester.pump();
+    expect(position().maxScrollExtent, 40 * 26 - 78);
+    expect(position().pixels, 40 * 26 - 78);
+    rebuild(() => entries = <KkLogEntry>[...entries, _entry(40)]);
+    await tester.pump();
+    await tester.pump();
+    expect(position().pixels, 41 * 26 - 78);
+    expect(inView('EVENT 40'), isTrue);
+
+    // Scrolled away by hand, it stays where the reader put it; back at the end, it follows again.
+    await tester.drag(find.byType(Scrollable), const Offset(0, 80));
+    await tester.pump();
+    final double away = position().pixels;
+    expect(away, lessThan(41 * 26 - 78 - 26));
+    rebuild(() => entries = <KkLogEntry>[...entries, _entry(41)]);
+    await tester.pump();
+    await tester.pump();
+    expect(position().pixels, away);
+    await tester.drag(find.byType(Scrollable), const Offset(0, -200));
+    await tester.pump();
+    expect(position().pixels, position().maxScrollExtent);
+    rebuild(() => entries = <KkLogEntry>[...entries, _entry(42)]);
+    await tester.pump();
+    await tester.pump();
+    expect(position().pixels, 43 * 26 - 78);
+    expect(inView('EVENT 42'), isTrue);
+
+    // Scrolled away again, and then lines go until the end of the list is in view: that is the newest line.
+    await tester.drag(find.byType(Scrollable), const Offset(0, 80));
+    await tester.pump();
+    expect(position().pixels, lessThan(position().maxScrollExtent - 26));
+    rebuild(() => entries = entries.sublist(0, 2));
+    await tester.pump();
+    await tester.pump();
+    expect(position().pixels, 0);
+    for (int i = 43; i < 48; i++) {
+      rebuild(() => entries = <KkLogEntry>[...entries, _entry(i)]);
+      await tester.pump();
+      await tester.pump();
+    }
+    expect(position().pixels, 7 * 26 - 78);
+    expect(inView('EVENT 47'), isTrue);
+  });
+
+  testWidgets('with autoScroll off a log starts at its first line and only follows once it is on and at the end', (
+    WidgetTester tester,
+  ) async {
+    List<KkLogEntry> entries = <KkLogEntry>[for (int i = 0; i < 30; i++) _entry(i)];
+    bool auto = false;
+    late StateSetter rebuild;
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkBox(
+            width: 600,
+            child: KkDataLog(entries: entries, maxHeight: 104, controller: controller, autoScroll: auto),
+          );
+        },
+      ),
+    );
+    Future<void> add(int i) async {
+      rebuild(() => entries = <KkLogEntry>[...entries, _entry(i)]);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    expect(controller.offset, 0);
+    expect(find.text('EVENT 0'), findsOneWidget);
+    await add(30);
+    expect(controller.offset, 0);
+
+    // Switched on while the view is away from the newest line: there is nothing to hold on to.
+    rebuild(() => auto = true);
+    await add(31);
+    expect(controller.offset, 0);
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    await add(32);
+    expect(controller.offset, 33 * 26 - 104);
+
+    // Switched off, the view stays behind when a line comes, and is not at the newest line when it is on again.
+    rebuild(() => auto = false);
+    await add(33);
+    expect(controller.offset, 33 * 26 - 104);
+    rebuild(() => auto = true);
+    await add(34);
+    expect(controller.offset, 33 * 26 - 104);
+  });
+
+  testWidgets('logs that share a controller each follow in their own view', (WidgetTester tester) async {
+    List<KkLogEntry> entries = <KkLogEntry>[for (int i = 0; i < 30; i++) _entry(i)];
+    late StateSetter rebuild;
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkColumn(
+            shrinkWrap: true,
+            children: <Widget>[
+              KkBox(
+                width: 600,
+                child: KkDataLog(entries: entries, maxHeight: 104, controller: controller),
+              ),
+              KkBox(
+                width: 600,
+                child: KkDataLog(entries: entries, maxHeight: 52, controller: controller),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    expect(controller.positions.map((ScrollPosition p) => p.pixels), <double>[30 * 26 - 104, 30 * 26 - 52]);
+    rebuild(() => entries = <KkLogEntry>[...entries, _entry(30)]);
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(controller.positions.map((ScrollPosition p) => p.pixels), <double>[31 * 26 - 104, 31 * 26 - 52]);
   });
 
   testWidgets('newestFirst follows the top; autoScroll: false never moves', (WidgetTester tester) async {
@@ -202,11 +373,11 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.byType(KkDataLog)), const Size(500, 130));
-    expect(find.text('EVENT 0'), findsOneWidget);
-    expect(find.text('EVENT 29'), findsNothing, reason: 'off screen lines are not built');
-    await tester.dragFrom(tester.getCenter(find.text('EVENT 2')), const Offset(0, -52));
+    expect(find.text('EVENT 29'), findsOneWidget);
+    expect(find.text('EVENT 0'), findsNothing, reason: 'off screen lines are not built');
+    await tester.dragFrom(tester.getCenter(find.text('EVENT 27')), const Offset(0, 52));
     await tester.pump();
-    expect(find.text('EVENT 0'), findsNothing);
+    expect(find.text('EVENT 29'), findsNothing);
   });
 
   testWidgets('a line that is new to the list wipes in on signal-dim, then clears', (WidgetTester tester) async {
