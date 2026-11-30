@@ -222,6 +222,28 @@ void main() {
     });
   });
 
+  group('kkFixedDigits', () {
+    test('writes no sign in front of a value it prints as zero', () {
+      expect(kkFixedDigits(-0.04), '000.0');
+      expect(kkFixedDigits(-0.0), '000.0');
+      expect(kkFixedDigits(-0.4, decimals: 0), '000');
+      expect(kkFixedDigits(-0.004, integers: 1, decimals: 2), '0.00');
+      // A value that is written with a digit keeps its sign.
+      expect(kkFixedDigits(-0.06), '-000.1');
+      expect(kkFixedDigits(-0.6, decimals: 0), '-001');
+      expect(kkFixedDigits(-3.25, integers: 2, decimals: 2), '-03.25');
+      // A reading that hovers around zero keeps its width.
+      expect(<double>[-0.04, -0.01, 0, 0.01, 0.04].map((double v) => kkFixedDigits(v).length).toSet(), <int>{5});
+    });
+
+    test('writes 20 decimals at most, as a number can be written with', () {
+      expect(kkFixedDigits(0.5, decimals: 21), '000.5${'0' * 19}');
+      expect(kkFixedDigits(-2, integers: 1, decimals: 400), '-2.${'0' * 20}');
+      expect(kkFixedDigits(double.nan, decimals: 400), '-' * 24);
+      expect(kkFixedDigits(7, decimals: -3), '007');
+    });
+  });
+
   group('KkStateWord', () {
     testWidgets('icon and word in the level colour; INFO in dim ink without a level', (WidgetTester tester) async {
       const KkColors c = KkColors.standby;
