@@ -1734,6 +1734,54 @@ void main() {
       );
       expect(node(1), isSemantics(label: 'MASTER ARM', hasToggledState: true, isToggled: false));
       expect(node(2), isSemantics(label: '', hasToggledState: true, isToggled: false, hasTapAction: true));
+      // OFF and ON are what "toggled" says already: they are not given a second time, as the value.
+      expect(node(0).value, isEmpty);
+      expect(node(2).value, isEmpty);
+      handle.dispose();
+    });
+
+    testWidgets('accessibility is told a word of your own in the lit cell: it is the value', (
+      WidgetTester tester,
+    ) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      await pumpKk(
+        tester,
+        Hold<bool>(
+          initial: false,
+          builder: (BuildContext context, bool mi, ValueChanged<bool> set) => KkColumn(
+            shrinkWrap: true,
+            cross: KkCrossAlign.start,
+            children: <Widget>[
+              KkSwitch(value: mi, offLabel: 'km', onLabel: 'mi', label: 'units', onChanged: set),
+              // The words are not part of a name that replaces the label, and the lit one is still the value.
+              KkSwitch(value: true, offLabel: 'safe', onLabel: 'armed', semanticLabel: 'Master arm', onChanged: set),
+              const KkSwitch(value: false, offLabel: '切', onLabel: '入', label: 'bus b'),
+              // Only one word is custom. The other one is given by the state, like the words of a plain switch.
+              KkSwitch(value: false, offLabel: 'standby', label: 'pump', onChanged: set),
+              KkSwitch(value: true, offLabel: 'standby', label: 'pump', onChanged: set),
+              // The words of a plain switch, typed in small letters.
+              KkSwitch(value: true, offLabel: 'off', onLabel: 'on', label: 'aux power', onChanged: set),
+            ],
+          ),
+        ),
+      );
+      SemanticsNode node(int i) => tester.getSemantics(find.byType(KkSwitch).at(i));
+      expect(
+        node(0),
+        isSemantics(label: 'UNITS', value: 'KM', hasToggledState: true, isToggled: false, hasTapAction: true),
+      );
+      expect(node(1), isSemantics(label: 'Master arm', value: 'ARMED', hasToggledState: true, isToggled: true));
+      expect(node(2), isSemantics(label: 'BUS B', value: '切', hasToggledState: true, isToggled: false));
+      expect(node(3), isSemantics(label: 'PUMP', value: 'STANDBY', isToggled: false));
+      expect(node(4), isSemantics(label: 'PUMP', isToggled: true));
+      expect(node(4).value, isEmpty);
+      expect(node(5), isSemantics(label: 'AUX POWER', isToggled: true));
+      expect(node(5).value, isEmpty);
+
+      // The value follows the state.
+      await tester.tap(find.text('KM'));
+      await tester.pump();
+      expect(node(0), isSemantics(label: 'UNITS', value: 'MI', hasToggledState: true, isToggled: true));
       handle.dispose();
     });
   });
