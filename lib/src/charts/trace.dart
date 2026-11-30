@@ -92,7 +92,8 @@ class KkTrace extends StatelessWidget {
     final KeikaiThemeData theme = KeikaiTheme.of(context);
     final KkColors c = theme.colors;
     final Color ink = color ?? c.level(level, fallback: c.nominal);
-    final KkGlow halo = level == null && color == null ? c.glowTrace : KkGlow(color: ink, ring: 0, blur: 3, alpha: 1);
+    // drop-shadow(0 0 3px currentColor): the length is the blur's deviation.
+    final KkGlow halo = level == null && color == null ? c.glowTrace : KkGlow(color: ink, ring: 0, blur: 6, alpha: 1);
 
     Widget paint(ValueListenable<Duration>? time) => KkCanvas(
       naturalWidth: 280,

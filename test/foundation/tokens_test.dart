@@ -292,7 +292,10 @@ void main() {
       expect(s.glowSignal, const KkGlow(color: Color(0xFFFF7A1A), ring: 1, blur: 18, alpha: 0.3));
       expect(KkColors.alertTheme.glowSignal, const KkGlow(color: Color(0xFFFF3D3D), ring: 1, blur: 18, alpha: 0.35));
       expect(s.glowAlert, const KkGlow(color: Color(0xFFF8283C), ring: 1, blur: 22, alpha: 0.45));
-      expect(s.glowTrace, const KkGlow(color: Color(0xFF5CFF9D), ring: 0, blur: 4, alpha: 0.6));
+      // glow-trace is `0 0 4px #5cff9d99` for a drop-shadow(), whose length is the deviation of the blur and not,
+      // as in the box shadows above, a blur radius of twice that.
+      expect(s.glowTrace, const KkGlow(color: Color(0xFF5CFF9D), ring: 0, blur: 8, alpha: 0.6));
+      expect(KkColors.alertTheme.glowTrace, s.glowTrace);
       expect(s.glowSignal.hashCode, const KkGlow(color: Color(0xFFFF7A1A)).hashCode);
       expect(s.glowSignal == s.glowAlert, isFalse);
     });

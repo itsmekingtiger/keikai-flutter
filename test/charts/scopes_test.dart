@@ -27,6 +27,54 @@ void main() {
       expect(tester.widget<KkGlyph>(find.byType(KkGlyph)).level, KkLevel.caution);
     });
 
+    testWidgets('the glow is the drop shadow of the design: blurred by 4px, or by 3px in the colour of the line', (
+      WidgetTester tester,
+    ) async {
+      // Every stroke of the scope: the blur it is painted through and its colour.
+      List<(MaskFilter?, int)> strokes() {
+        final List<(MaskFilter?, int)> seen = <(MaskFilter?, int)>[];
+        bool each(Symbol method, List<dynamic> a) {
+          if (method == #drawPath) {
+            final Paint paint = a[1] as Paint;
+            seen.add((paint.maskFilter, paint.color.toARGB32()));
+          }
+          return false;
+        }
+
+        expect(
+          tester.renderObject(find.descendant(of: find.byType(KkCanvas), matching: find.byType(CustomPaint))),
+          isNot(paints..something(each)),
+        );
+        return seen;
+      }
+
+      // filter: drop-shadow(0 0 4px #5cff9d99). The length of a drop shadow is the deviation of its blur, where
+      // that of a box shadow is a blur radius of twice the deviation.
+      await pumpKk(tester, const KkTrace(samples: wave));
+      expect(strokes(), <(MaskFilter?, int)>[
+        (const MaskFilter.blur(BlurStyle.normal, 4), 0x995CFF9D),
+        (null, 0xFF5CFF9D),
+      ]);
+      await pumpKk(tester, const KkTrace(samples: wave), condition: KkCondition.alert);
+      expect(strokes().first, (const MaskFilter.blur(BlurStyle.normal, 4), 0x995CFF9D));
+
+      // With a level: drop-shadow(0 0 3px currentColor).
+      await pumpKk(tester, const KkTrace(samples: wave, level: KkLevel.caution));
+      expect(strokes(), <(MaskFilter?, int)>[
+        (const MaskFilter.blur(BlurStyle.normal, 3), 0xFFFFD21F),
+        (null, 0xFFFFD21F),
+      ]);
+      // A colour of its own glows in that colour too.
+      await pumpKk(tester, const KkTrace(samples: wave, color: Color(0xFF2F9BE0)));
+      expect(strokes(), <(MaskFilter?, int)>[
+        (const MaskFilter.blur(BlurStyle.normal, 3), 0xFF2F9BE0),
+        (null, 0xFF2F9BE0),
+      ]);
+
+      await pumpKk(tester, const KkTrace(samples: wave, glow: false));
+      expect(strokes(), <(MaskFilter?, int)>[(null, 0xFF5CFF9D)]);
+    });
+
     testWidgets('bare, free width and fixed height', (WidgetTester tester) async {
       await pumpKk(tester, const KkTrace(frame: false, samples: wave, height: 64));
       expect(tester.getSize(find.byType(KkTrace)), const Size(800, 64));
