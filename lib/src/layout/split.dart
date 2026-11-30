@@ -14,7 +14,9 @@ import '../widgets/pressable.dart';
 /// [ratio] is the share of the space (without the handle) that the first pane
 /// takes. Give [ratio] and [onChanged] to control it, or leave [ratio] null
 /// and the split keeps its own, starting at [initialRatio]. The divider sits
-/// on a whole pixel, so the pane can be up to half a pixel off its share.
+/// on a whole pixel, so the pane can be up to half a pixel off its share. On
+/// a screen whose pixel ratio is not a whole number that is a device pixel,
+/// as it is for the cells of a `KkGrid`.
 ///
 /// The handle is 8px: a 1px line with a dashed grip. Drag it, or focus it and
 /// use the arrow keys (4px, 24px with Shift), Home and End; a double tap puts
@@ -69,13 +71,15 @@ class KkSplit extends StatefulWidget {
   /// Called with the new share while the handle moves.
   final ValueChanged<double>? onChanged;
 
-  /// Smallest extent of the first pane in px.
+  /// Smallest extent of the first pane in px. The divider stops on the first
+  /// whole pixel that leaves the pane this much.
   final double minFirst;
 
-  /// Smallest extent of the second pane in px.
+  /// Smallest extent of the second pane in px. The divider stops on the last
+  /// whole pixel that leaves the pane this much.
   final double minSecond;
 
-  /// Thickness of the handle in px.
+  /// Thickness of the handle in px, taken to the nearest whole pixel.
   final double handleSize;
 
   /// Whether the handle can be moved.
@@ -280,6 +284,7 @@ class _KkSplitState extends State<KkSplit> {
       minFirst: widget.minFirst,
       minSecond: widget.minSecond,
       handleSize: widget.handleSize,
+      devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
       children: <Widget>[widget.first, widget.second, handle],
     );
   }
@@ -379,6 +384,7 @@ class _KkSplitLayout extends MultiChildRenderObjectWidget {
     required this.minFirst,
     required this.minSecond,
     required this.handleSize,
+    required this.devicePixelRatio,
     super.children,
   });
 
@@ -387,10 +393,17 @@ class _KkSplitLayout extends MultiChildRenderObjectWidget {
   final double minFirst;
   final double minSecond;
   final double handleSize;
+  final double devicePixelRatio;
 
   @override
-  RenderKkSplit createRenderObject(BuildContext context) =>
-      RenderKkSplit(axis: axis, ratio: ratio, minFirst: minFirst, minSecond: minSecond, handleSize: handleSize);
+  RenderKkSplit createRenderObject(BuildContext context) => RenderKkSplit(
+    axis: axis,
+    ratio: ratio,
+    minFirst: minFirst,
+    minSecond: minSecond,
+    handleSize: handleSize,
+    devicePixelRatio: devicePixelRatio,
+  );
 
   @override
   void updateRenderObject(BuildContext context, RenderKkSplit renderObject) {
@@ -399,9 +412,14 @@ class _KkSplitLayout extends MultiChildRenderObjectWidget {
       ..ratio = ratio
       ..minFirst = minFirst
       ..minSecond = minSecond
-      ..handleSize = handleSize;
+      ..handleSize = handleSize
+      ..devicePixelRatio = devicePixelRatio;
   }
 }
+
+/// How far past a pixel an extent may be and still count as being on it. An
+/// extent in device pixels is a product, and so rarely an exact whole number.
+const double _pixelSlack = 1e-6;
 
 /// The render object behind [KkSplit]. Its three children are the first pane,
 /// the second pane and the handle, in that order.
@@ -415,11 +433,13 @@ class RenderKkSplit extends RenderBox
     double minFirst = 48,
     double minSecond = 48,
     double handleSize = 8,
+    double devicePixelRatio = 1,
   }) : _axis = axis,
        _ratio = ratio,
        _minFirst = minFirst,
        _minSecond = minSecond,
-       _handleSize = handleSize;
+       _handleSize = handleSize,
+       _devicePixelRatio = devicePixelRatio;
 
   Axis _axis;
   Axis get axis => _axis;
@@ -461,6 +481,60 @@ class RenderKkSplit extends RenderBox
     markNeedsLayout();
   }
 
+  double _devicePixelRatio;
+
+  /// How many device pixels the screen has to the logical pixel. [KkSplit]
+  /// takes it from the media query.
+  ///
+  /// It decides which pixels the divider is placed on: whole logical pixels
+  /// where the ratio is a whole number, device pixels where it is not.
+  double get devicePixelRatio => _devicePixelRatio;
+  set devicePixelRatio(double value) {
+    if (value == _devicePixelRatio) return;
+    _devicePixelRatio = value;
+    markNeedsLayout();
+  }
+
+  /// How many of the pixels the divider is placed on make one logical pixel,
+  /// by the rule of `RenderKkGrid`.
+  ///
+  /// At a whole ratio a logical pixel is a whole number of device pixels, and
+  /// a line on one is sharp. At any other ratio (1.25, 1.75, 2.625) most
+  /// logical pixels start between two device pixels, so the divider goes on a
+  /// device pixel instead. A ratio that is not a ratio at all counts as 1.
+  double get _pixelScale {
+    final double ratio = _devicePixelRatio;
+    return ratio.isFinite && ratio > 0 && ratio != ratio.roundToDouble() ? ratio : 1;
+  }
+
+  /// The pixel nearest to [extent], an exact half to the later one.
+  double _pixelNearest(double extent) {
+    final double scale = _pixelScale;
+    return (extent * scale).roundToDouble() / scale;
+  }
+
+  /// The first pixel at or after [extent].
+  double _pixelAfter(double extent) {
+    final double scale = _pixelScale;
+    return (extent * scale - _pixelSlack).ceilToDouble() / scale;
+  }
+
+  /// The last pixel at or before [extent].
+  double _pixelBefore(double extent) {
+    final double scale = _pixelScale;
+    return (extent * scale + _pixelSlack).floorToDouble() / scale;
+  }
+
+  /// Where the divider is without a main-axis limit, when the first pane is
+  /// [own] long by itself: on the first pixel at or after the end of the pane,
+  /// never before it.
+  double _afterOwn(double own) => math.max(own, _pixelAfter(own));
+
+  /// The thickness of the handle on the pixels the divider is placed on:
+  /// [handleSize] to the nearest of them, so that the second pane starts on a
+  /// pixel where the first one ends on one.
+  double get _handleExtent => _pixelNearest(_handleSize);
+
   /// Main-axis space shared by the two panes (the whole extent minus the
   /// handle), from the last layout.
   double get available => _available;
@@ -477,16 +551,25 @@ class RenderKkSplit extends RenderBox
   bool _hasMainLimit = true;
 
   /// The extent the first pane takes when it is asked to be [extent] long: on
-  /// a whole pixel, and limited so that both panes keep their minimum. Without
-  /// a limit along [axis] that is the extent it has, whatever is asked.
+  /// a whole pixel (see [devicePixelRatio]), and limited so that both panes
+  /// keep their minimum. Without a limit along [axis] that is the extent it
+  /// has, whatever is asked.
   double clampFirst(double extent) => _hasMainLimit ? _clampFirst(extent, _available) : _firstExtent;
 
   double _clampFirst(double extent, double available) {
     final double lo = math.min(_minFirst, available);
     final double hi = math.max(lo, available - _minSecond);
     // The divider is a 1px line, and so are the edges of the panes next to
-    // it: between two pixels each of them would be painted across both.
-    return extent.roundToDouble().clamp(lo, hi);
+    // it: between two pixels each of them would be painted across both. A
+    // limit that is between two pixels (a minimum that is a fraction, or the
+    // second pane's in a split whose own extent is one) would leave it there,
+    // so the divider stops on the first and the last pixel between the limits.
+    final double after = math.max(lo, _pixelAfter(lo));
+    final double before = math.min(hi, _pixelBefore(hi));
+    // With no pixel between them both panes keep their minimum, and the
+    // divider is where it is asked to be in what little room that leaves.
+    if (after > before) return extent.clamp(lo, hi);
+    return _pixelNearest(extent).clamp(after, before);
   }
 
   bool get _horizontal => _axis == Axis.horizontal;
@@ -500,8 +583,10 @@ class RenderKkSplit extends RenderBox
   RenderBox? get _second => _first == null ? null : childAfter(_first!);
   RenderBox? get _handle => _second == null ? null : childAfter(_second!);
 
+  /// The main extent of the panes at their own size, with the handle between
+  /// them on a pixel as the layout puts it there without a main-axis limit.
   double _mainIntrinsic(double Function(RenderBox child) of) =>
-      (_first == null ? 0 : of(_first!)) + (_second == null ? 0 : of(_second!)) + _handleSize;
+      (_first == null ? 0 : _afterOwn(of(_first!))) + (_second == null ? 0 : of(_second!)) + _handleExtent;
 
   /// The larger cross extent of the two panes when the split is [main] long:
   /// each pane is asked at the extent it would really get.
@@ -509,7 +594,7 @@ class RenderKkSplit extends RenderBox
     double a = double.infinity;
     double b = double.infinity;
     if (main.isFinite) {
-      final double available = math.max(0, main - _handleSize);
+      final double available = math.max(0, main - _handleExtent);
       a = _clampFirst(_ratio * available, available);
       b = available - a;
     }
@@ -558,7 +643,7 @@ class RenderKkSplit extends RenderBox
     final double paneCross = crossBounded ? maxCross : minCross;
     final double paneMaxCross = crossBounded ? maxCross : double.infinity;
     // A split shorter than its handle shows as much of the handle as fits.
-    final double handle = maxMain.isFinite ? math.min(_handleSize, maxMain) : _handleSize;
+    final double handle = maxMain.isFinite ? math.min(_handleExtent, maxMain) : _handleExtent;
     double available;
     double first;
     Size sa = Size.zero;
@@ -575,6 +660,15 @@ class RenderKkSplit extends RenderBox
           : BoxConstraints(minWidth: paneCross, maxWidth: paneMaxCross);
       if (a != null) sa = layoutChild(a, loose);
       if (b != null) sb = layoutChild(b, loose);
+      // The divider is on a pixel here too: the first one at or after the end
+      // of the first pane, which is told to reach it. That is the least the
+      // pane may be and not an exact extent, so that it can still tell the
+      // split when its content grows.
+      final double own = mainOf(sa);
+      final double pixel = _afterOwn(own);
+      if (a != null && pixel > own) {
+        sa = layoutChild(a, _horizontal ? loose.copyWith(minWidth: pixel) : loose.copyWith(minHeight: pixel));
+      }
       first = mainOf(sa);
       available = first + mainOf(sb);
     }
