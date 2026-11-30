@@ -4,7 +4,7 @@ J = '/root/.claude/projects/-home-user-keikai-flutter/f20da2ea-0faa-5ffb-843b-e9
 OUT = '/tmp/claude-0/-home-user/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad/wf/stage_results.json'
 res = json.load(open(OUT))
 state = {}
-for w in ('wf_4338d661-03c', 'wf_7bb44fe3-8bb'):
+for w in ('wf_4338d661-03c', 'wf_7bb44fe3-8bb', 'wf_e9318727-326', 'wf_8b33d8cd-073'):
     rows = [json.loads(l) for l in open(J + w + '/journal.jsonl') if l.strip()]
     lab = {}
     done = set()

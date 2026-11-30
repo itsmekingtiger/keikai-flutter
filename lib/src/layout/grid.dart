@@ -30,10 +30,24 @@ class KkGridParentData extends ContainerBoxParentData<RenderBox> {
 /// (48px) high and the gutter is a fixed 8px at every size. Cells are packed
 /// densely: a later, smaller cell moves up into a hole left by an earlier one.
 ///
-/// The columns share the width in whole logical pixels: where it does not
-/// divide evenly, some columns are a pixel wider than their neighbours. A cell
-/// then starts and ends on a pixel, where its 1px lines stay one pixel wide,
-/// as long as the grid itself does. The gutters are the same everywhere.
+/// Every edge of a cell is on a whole pixel, where its 1px lines are as thin
+/// as the screen can draw them, as long as the grid itself starts on one. No
+/// edge is more than half a pixel from its exact place: where the width does
+/// not divide evenly, some columns are a pixel wider than their neighbours,
+/// and a gutter or a row unit that is not a whole number of pixels is a pixel
+/// more in some places than in others. The last column and the last row end
+/// on the grid's own edge.
+///
+/// The pixels are logical pixels wherever those are whole device pixels: at a
+/// pixel ratio of 1, 2 or 3. Where the ratio is not a whole number (1.25,
+/// 1.75, 2.625) a logical pixel is not a pixel of the screen, and the pixels
+/// are device pixels: a cell may start on a fraction of a logical pixel
+/// there. The ratio is that of the nearest [MediaQuery]; without one the grid
+/// keeps to logical pixels.
+///
+/// Whatever has to line up with the columns belongs in a second grid of the
+/// same width, column count and gutter. An even split of the width, such as a
+/// `KkRow` of `KkExpanded` boxes, is up to half a pixel off.
 ///
 /// Wrap children in [KkCell] to give them a column span and a row count. Each
 /// cell is told its index, so panels wipe in one after another, 60ms apart.
@@ -79,6 +93,7 @@ class KkGrid extends StatelessWidget {
       gutter: gutter ?? m.gridGutter,
       rowUnit: rowUnit ?? m.rowUnit,
       dense: dense,
+      devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
       children: <Widget>[
         for (int i = 0; i < children.length; i++)
           if (stagger) _wrap(children[i], base + i) else children[i],
@@ -160,6 +175,7 @@ class _KkGridLayout extends MultiChildRenderObjectWidget {
     required this.gutter,
     required this.rowUnit,
     required this.dense,
+    required this.devicePixelRatio,
     super.children,
   });
 
@@ -168,10 +184,17 @@ class _KkGridLayout extends MultiChildRenderObjectWidget {
   final double gutter;
   final double rowUnit;
   final bool dense;
+  final double devicePixelRatio;
 
   @override
-  RenderKkGrid createRenderObject(BuildContext context) =>
-      RenderKkGrid(columns: columns, metrics: metrics, gutter: gutter, rowUnit: rowUnit, dense: dense);
+  RenderKkGrid createRenderObject(BuildContext context) => RenderKkGrid(
+    columns: columns,
+    metrics: metrics,
+    gutter: gutter,
+    rowUnit: rowUnit,
+    dense: dense,
+    devicePixelRatio: devicePixelRatio,
+  );
 
   @override
   void updateRenderObject(BuildContext context, RenderKkGrid renderObject) {
@@ -180,7 +203,8 @@ class _KkGridLayout extends MultiChildRenderObjectWidget {
       ..metrics = metrics
       ..gutter = gutter
       ..rowUnit = rowUnit
-      ..dense = dense;
+      ..dense = dense
+      ..devicePixelRatio = devicePixelRatio;
   }
 }
 
@@ -195,11 +219,13 @@ class RenderKkGrid extends RenderBox
     double gutter = 8,
     double rowUnit = 48,
     bool dense = true,
+    double devicePixelRatio = 1,
   }) : _columns = columns,
        _metrics = metrics,
        _gutter = gutter,
        _rowUnit = rowUnit,
-       _dense = dense;
+       _dense = dense,
+       _devicePixelRatio = devicePixelRatio;
 
   int? _columns;
   int? get columns => _columns;
@@ -239,6 +265,33 @@ class RenderKkGrid extends RenderBox
     if (value == _dense) return;
     _dense = value;
     markNeedsLayout();
+  }
+
+  double _devicePixelRatio;
+
+  /// How many device pixels the screen has to the logical pixel. [KkGrid]
+  /// takes it from the media query.
+  ///
+  /// It decides which pixels the edges of the cells are placed on: whole
+  /// logical pixels where the ratio is a whole number, device pixels where it
+  /// is not.
+  double get devicePixelRatio => _devicePixelRatio;
+  set devicePixelRatio(double value) {
+    if (value == _devicePixelRatio) return;
+    _devicePixelRatio = value;
+    markNeedsLayout();
+  }
+
+  /// How many of the pixels the edges of the cells are placed on make one
+  /// logical pixel.
+  ///
+  /// At a whole ratio a logical pixel is a whole number of device pixels, and
+  /// a line on one is sharp. At any other ratio (1.25, 1.75, 2.625) most
+  /// logical pixels start between two device pixels, so the edges go on device
+  /// pixels instead. A ratio that is not a ratio at all counts as 1.
+  double get _pixelScale {
+    final double ratio = _devicePixelRatio;
+    return ratio.isFinite && ratio > 0 && ratio != ratio.roundToDouble() ? ratio : 1;
   }
 
   /// The column count used by the last layout.
@@ -341,16 +394,21 @@ class RenderKkGrid extends RenderBox
     // A grid narrower than its own gutters closes them up instead of letting
     // the cells spill out.
     final double gutterX = cols > 1 ? math.min(_gutter, width / (cols - 1)) : 0;
-    // The columns share what the gutters leave, in whole pixels. An exact
-    // share is rarely a whole number, and a cell on a fraction of a pixel has
-    // its 1px lines painted across two. So the room the columns before each
-    // one take is rounded: some columns are a pixel wider than others, none
-    // starts more than half a pixel from its exact place, and the last one
-    // ends on the grid's own edge.
-    final double shared = math.max(0, width - gutterX * (cols - 1));
-    // Where column [k] starts, not counting the gutters before it. Rounding
-    // may not pass the end, which is a fraction when the width is one.
-    double start(int k) => k >= cols ? shared : math.min((shared * k / cols).roundToDouble(), shared);
+    final double scale = _pixelScale;
+    final _Tracks across = _Tracks(
+      count: cols,
+      room: math.max(0, width - gutterX * (cols - 1)),
+      gutter: gutterX,
+      extent: width,
+      scale: scale,
+    );
+    final _Tracks down = _Tracks(
+      count: placed.rowCount,
+      room: placed.rowCount * _rowUnit,
+      gutter: _gutter,
+      extent: _heightFor(placed.rowCount),
+      scale: scale,
+    );
     int i = 0;
     for (RenderBox? child = firstChild; child != null; child = childAfter(child), i++) {
       final ({int column, int row, int span, int rows}) cell = placed.cells[i];
@@ -359,13 +417,14 @@ class RenderKkGrid extends RenderBox
         ..column = cell.column
         ..row = cell.row
         ..placedSpan = cell.span;
-      final double x = start(cell.column);
-      final double w = start(cell.column + cell.span) - x + gutterX * (cell.span - 1);
-      final double h = _heightFor(cell.rows);
+      final double left = across.start(cell.column);
+      final double top = down.start(cell.row);
+      final double w = across.end(cell.column + cell.span) - left;
+      final double h = down.end(cell.row + cell.rows) - top;
       child.layout(BoxConstraints.tightFor(width: w, height: h));
-      pd.offset = Offset(x + gutterX * cell.column, cell.row * (_rowUnit + _gutter));
+      pd.offset = Offset(left, top);
     }
-    size = constraints.constrain(Size(width, _heightFor(placed.rowCount)));
+    size = constraints.constrain(Size(width, down.extent));
   }
 
   @override
@@ -374,4 +433,50 @@ class RenderKkGrid extends RenderBox
 
   @override
   void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+}
+
+/// The tracks of a grid along one axis, its columns or its rows: [count] of
+/// them, [gutter] apart, share the [room] that the gutters leave in a grid
+/// [extent] long.
+///
+/// Track k would start after k shares of the room and k gutters. That is
+/// rarely a whole number, and a cell between two pixels has its 1px lines
+/// painted across both. So every edge is moved to the pixel nearest to its
+/// exact place, an exact half to the later one: some tracks are a pixel longer
+/// than others, and so are some gutters when a gutter is not a whole number of
+/// pixels. No edge moves by more than half a pixel. The pixels are those of
+/// which [scale] make a logical one.
+///
+/// Only the last track ends where it would anyway, on the edge of the grid:
+/// that is between two pixels when the size of the grid is a fraction.
+class _Tracks {
+  const _Tracks({
+    required this.count,
+    required this.room,
+    required this.gutter,
+    required this.extent,
+    required this.scale,
+  });
+
+  final int count;
+  final double room;
+  final double gutter;
+  final double extent;
+  final double scale;
+
+  /// Where track [k] starts.
+  double start(int k) => k <= 0 ? 0 : _after(k, k);
+
+  /// Where the track before track [k] ends: a gutter before track [k] starts,
+  /// or on the edge of the grid when there is no track [k].
+  double end(int k) => k >= count ? extent : _after(k, k - 1);
+
+  /// The pixel nearest to the end of [tracks] shares of the room and [gutters]
+  /// gutters. Rounding may not pass the edge of the grid.
+  ///
+  /// Both edges of a track are worked out here from one more share or one
+  /// more gutter than the edge before, so that they come out in order, however
+  /// little room there is.
+  double _after(int tracks, int gutters) =>
+      math.min((room * tracks * scale / count + gutter * gutters * scale).roundToDouble() / scale, extent);
 }

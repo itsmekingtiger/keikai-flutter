@@ -34,3 +34,11 @@ First release.
 * A value that changes scrambles all of its digits; `KkMotion.scrambleScope`
   (a whole app) or `KkScramble.scope` (one value) limits the scramble to the
   digits that changed, for values that change every second.
+* Sharp edges: the columns and rows of `KkGrid` are placed on whole pixels,
+  on device pixels where the pixel ratio is not a whole number, and
+  `KkWholeWidth` ends a plate that is as wide as its text (button, tag,
+  badge, key cap) on a whole pixel.
+* `KkTextScaleLimit` lets the text of a plate of fixed height grow with the
+  user's text size only as far as the plate has room for it.
+* A `KkButton` that is loading keeps the focus, ignores presses and is
+  announced with `loadingLabel`.

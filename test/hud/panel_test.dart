@@ -246,8 +246,11 @@ void main() {
               child: _content(),
             ),
           );
-          // Code, meta, toggle and hazard keep their widths: 78 + 79 + 32 (+ 48) in 166.
-          expect(tester.getRect(find.bySemanticsLabel('Collapse panel')).right, greaterThan(168));
+          // Code, meta, toggle and hazard keep their widths: 78 + 79 + 32 (+ 48) in 166. The toggle keeps
+          // the end of the band, and the hazard is laid out past it.
+          final Rect toggle = tester.getRect(find.bySemanticsLabel('Collapse panel'));
+          expect((toggle.left, toggle.right), (135, 167), reason: '$variant, $level');
+          if (level == KkLevel.critical) expect(tester.getRect(find.byType(KkHazard)).left, greaterThanOrEqualTo(167));
           // The same frame and glow around a head with room to spare.
           final List<Color> bare = await beside(
             KkPanel(code: 'SEC-04', variant: variant, level: level, child: _content()),
@@ -259,6 +262,136 @@ void main() {
           expect(spilled, 0, reason: 'pixels of the head beside a $variant panel at $level');
         }
       }
+    });
+
+    testWidgets('a head too narrow for its parts keeps its toggle in the band', (WidgetTester tester) async {
+      const KkColors c = KkColors.standby;
+      final List<bool> calls = <bool>[];
+      Future<void> pump(double width, {KkPanelVariant variant = KkPanelVariant.standard, bool bare = false}) {
+        return pumpKk(
+          tester,
+          RepaintBoundary(
+            key: _shot,
+            child: KkBox(
+              width: 400,
+              height: 120,
+              fill: c.bg000,
+              alignment: Alignment.topLeft,
+              child: KkBox(
+                width: width,
+                child: KkPanel(
+                  code: bare ? null : 'SEC-04',
+                  cjk: bare ? null : '冷却',
+                  en: bare ? null : 'coolant',
+                  meta: bare ? null : '14:02:31Z',
+                  variant: variant,
+                  collapsible: true,
+                  onToggle: calls.add,
+                  child: _content(),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      Rect toggle() => tester.getRect(find.byType(KkPressable));
+      Rect code() => tester.getRect(find.ancestor(of: find.text('SEC-04'), matching: find.byType(KkSurface)).first);
+      Rect meta() => tester.getRect(find.text('14:02:31Z'));
+
+      // With room for everything the toggle follows the meta, 8px after its
+      // text, and ends the band.
+      await pump(320);
+      expect(toggle().left, closeTo(meta().right + 8, 1e-6));
+      expect(toggle().right, closeTo(319, 1e-6));
+      expect(toggle().width, 32);
+
+      // Code, meta and toggle are 78 + 79 + 32 wide. In a band of 148 the
+      // toggle is not pushed out: it keeps the last 32px.
+      for (final KkPanelVariant variant in KkPanelVariant.values) {
+        await pump(150, variant: variant);
+        expect((toggle().left, toggle().right), (117, 149), reason: '$variant');
+        // The code block and the meta are where they would be, at their widths.
+        expect(code().left, 1);
+        expect(code().width, closeTo(78, 0.5));
+        expect(meta().left, closeTo(code().right + 12, 1e-6));
+        expect(meta().right, greaterThan(toggle().left), reason: 'the meta reaches under the toggle');
+        final Color Function(Offset at) seen = await _shoot(tester);
+        final List<Color> narrow = <Color>[
+          for (double y = 1; y < 33; y++)
+            for (double x = 117; x < 149; x++) seen(Offset(x, y)),
+        ];
+        // The meta ends where the toggle begins: the toggle looks as it does
+        // in a head that has nothing else in it.
+        await pump(150, variant: variant, bare: true);
+        expect((toggle().left, toggle().right), (117, 149));
+        final Color Function(Offset at) alone = await _shoot(tester);
+        int differing = 0;
+        for (double y = 1; y < 33; y++) {
+          for (double x = 117; x < 149; x++) {
+            if (alone(Offset(x, y)) != narrow[((y - 1) * 32 + (x - 117)).toInt()]) differing++;
+          }
+        }
+        expect(differing, 0, reason: 'pixels of the meta under the toggle of a $variant panel');
+      }
+
+      // It takes the pointer there, and the keyboard focus with a ring in sight.
+      await pump(150);
+      await tester.tap(find.byType(KkPressable));
+      await tester.pump();
+      expect(calls, <bool>[true]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(tester.widget<KkFocusRing>(find.byType(KkFocusRing)).visible, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(calls, <bool>[true, false]);
+
+      // A band narrower than the toggle shows the start of it.
+      await pump(22);
+      expect(tester.takeException(), isNull);
+      expect(toggle().left, 1);
+    });
+
+    testWidgets('the hazard strip of a narrow head is cut off before its toggle is moved', (WidgetTester tester) async {
+      Future<void> pump(double width) {
+        return pumpKk(
+          tester,
+          KkBox(
+            width: width,
+            child: KkPanel(
+              code: 'SEC-04',
+              cjk: '冷却',
+              meta: '14:02:31Z',
+              level: KkLevel.critical,
+              collapsible: true,
+              child: _content(),
+            ),
+          ),
+        );
+      }
+
+      Rect toggle() => tester.getRect(find.byType(KkPressable));
+      Rect hazard() => tester.getRect(find.byType(KkHazard));
+      Rect meta() => tester.getRect(find.text('14:02:31Z'));
+
+      // 78 + 79 + 32 + 48 = 237: all of it fits in a band of 238.
+      await pump(240);
+      expect(toggle(), rectMoreOrLessEquals(const Rect.fromLTRB(159, 1, 191, 33), epsilon: 1e-6));
+      expect(hazard(), rectMoreOrLessEquals(const Rect.fromLTRB(191, 1, 239, 33), epsilon: 1e-6));
+      // Room for the toggle, not for all of the strip: the toggle stays after
+      // the meta and the strip loses its end.
+      await pump(202);
+      expect(toggle().left, closeTo(meta().right + 8, 1e-6));
+      expect(toggle().right, lessThan(201));
+      expect(hazard().left, closeTo(toggle().right, 1e-6));
+      expect(hazard().right, greaterThan(201));
+      // No room for the toggle either: it keeps the end of the band, and the
+      // strip is past it.
+      await pump(180);
+      expect((toggle().left, toggle().right), (147, 179));
+      expect(meta().right, greaterThan(toggle().left));
+      expect(hazard().left, greaterThanOrEqualTo(179));
     });
 
     testWidgets('a panel of fixed height cuts its body off inside the frame', (WidgetTester tester) async {
@@ -838,15 +971,131 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 30));
       expect(timer.isRunning, isTrue);
-      // Out of sight the time is counted in tenths of a second.
-      expect(timer.elapsed.inMilliseconds, inInclusiveRange(89900, 90100));
+      expect(timer.elapsed, const Duration(seconds: 90));
 
       await tester.tap(find.bySemanticsLabel('Expand panel'));
       await tester.pump();
+      // The first frame of the body shows the time of that frame.
+      expect(find.textContaining('08:30'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
-      expect(timer.elapsed.inMilliseconds, inInclusiveRange(90900, 91100));
-      expect(find.textContaining('08:2'), findsOneWidget);
+      expect(timer.elapsed, const Duration(seconds: 91));
+      expect(find.textContaining('08:29'), findsOneWidget);
       // The running clock of the app stops with the tree.
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a number that changed in a hidden body is up to date on the frame the body comes back', (
+      WidgetTester tester,
+    ) async {
+      Widget panel({required bool collapsed, required double load}) => KkBox(
+        width: 300,
+        child: KkPanel(
+          cjk: '負荷',
+          collapsible: true,
+          collapsed: collapsed,
+          // No flicker that would cover the first frame of the body.
+          boot: false,
+          child: KkSteppedValue(
+            value: load,
+            builder: (BuildContext context, double shown) => KkText('load ${shown.toStringAsFixed(2)}'),
+          ),
+        ),
+      );
+      // One frame with the panel as it is described.
+      Future<void> show({required bool collapsed, required double load}) =>
+          tester.pumpWidget(kkHarness(panel(collapsed: collapsed, load: load), motion: true));
+
+      await pumpKk(tester, panel(collapsed: false, load: 0.4), motion: true);
+      expect(find.text('load 0.40'), findsOneWidget);
+      await show(collapsed: true, load: 0.4);
+      await show(collapsed: true, load: 0.9);
+      await tester.pump(const Duration(seconds: 5));
+      // One frame, the one that brings the body back.
+      await show(collapsed: false, load: 0.9);
+      expect(find.text('load 0.90'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('what blinks in a hidden body is in step with the screen when the body comes back', (
+      WidgetTester tester,
+    ) async {
+      const Key inside = ValueKey<String>('inside');
+      const Key outside = ValueKey<String>('outside');
+      await pumpKk(
+        tester,
+        const KkColumn(
+          shrinkWrap: true,
+          children: <Widget>[
+            KkBlink(key: outside, child: KkBox(width: 20, height: 20)),
+            KkBox(
+              width: 300,
+              child: KkPanel(
+                cjk: '警報',
+                collapsible: true,
+                boot: false,
+                child: KkBlink(key: inside, child: KkBox(width: 20, height: 20)),
+              ),
+            ),
+          ],
+        ),
+        motion: true,
+      );
+      double opacity(Key key) =>
+          tester.widget<Opacity>(find.descendant(of: find.byKey(key), matching: find.byType(Opacity))).opacity;
+      expect(opacity(inside), opacity(outside));
+
+      await tester.tap(find.bySemanticsLabel('Collapse panel'));
+      await tester.pump();
+      final double before = opacity(outside);
+      // Half a period of the blink: the screen has moved on to the other half.
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(opacity(outside), isNot(before));
+
+      await tester.tap(find.bySemanticsLabel('Expand panel'));
+      await tester.pump();
+      expect(find.byKey(inside), findsOneWidget);
+      expect(opacity(inside), opacity(outside));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an entrance in a body that starts collapsed never jumps from nothing to done', (
+      WidgetTester tester,
+    ) async {
+      const Key mark = ValueKey<String>('mark');
+      await pumpKk(
+        tester,
+        const KkBox(
+          width: 300,
+          child: KkPanel(
+            cjk: '発進',
+            collapsible: true,
+            initiallyCollapsed: true,
+            boot: false,
+            child: KkBoot(stagger: false, child: KkBox(key: mark, width: 100, height: 10)),
+          ),
+        ),
+        motion: true,
+      );
+      // How much of the mark the wipe shows, in sevenths.
+      int wipe() {
+        final RenderClipRect clip = tester.renderObject<RenderClipRect>(
+          find.ancestor(of: find.byKey(mark, skipOffstage: false), matching: find.byType(ClipRect)).first,
+        );
+        if (clip.clipBehavior == Clip.none) return 7;
+        return (clip.clipper!.getClip(clip.size).width / clip.size.width * 7).round();
+      }
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.tap(find.bySemanticsLabel('Expand panel'));
+      await tester.pump();
+      final List<int> seen = <int>[wipe()];
+      for (int i = 0; i < 7; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+        seen.add(wipe());
+      }
+      // The wipe has played out of sight, or it plays now, step by step. It
+      // is never blank in the first frame of the body and whole in the next.
+      expect(seen, anyOf(equals(<int>[7, 7, 7, 7, 7, 7, 7, 7]), equals(<int>[0, 1, 2, 3, 4, 5, 6, 7])));
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -1033,6 +1282,36 @@ void main() {
       expect(headings(tester), isEmpty);
     });
 
+    testWidgets('empty and blank strings name nothing', (WidgetTester tester) async {
+      Future<void> pump(KkPanel panel) => pumpKk(tester, KkBox(width: 400, child: panel));
+
+      // A panel whose data has not arrived yet has no heading: a blank is not
+      // a name.
+      await pump(const KkPanel(code: '', cjk: '', child: KkText('본문')));
+      expect(read(tester), <String>['본문']);
+      expect(headings(tester), isEmpty);
+      await pump(const KkPanel(code: ' ', cjk: '', en: '  ', meta: '', child: KkText('본문')));
+      expect(read(tester), <String>['본문']);
+      expect(headings(tester), isEmpty);
+
+      // The parts that say something make the name, with nothing between them
+      // or after them for the parts that do not.
+      await pump(const KkPanel(code: 'SEC-04', cjk: '', en: 'power', child: KkText('본문')));
+      expect(headings(tester), <String>['SEC-04 power']);
+      await pump(const KkPanel(code: ' SEC-04', cjk: '  ', en: '', child: KkText('본문')));
+      expect(headings(tester), <String>['SEC-04']);
+
+      // A label that says nothing is no label: the code and the title name the
+      // panel.
+      for (final String label in <String>['', ' ']) {
+        await pump(KkPanel(code: 'SEC-04', cjk: '電源', semanticLabel: label, child: const KkText('본문')));
+        expect(read(tester), <String>['SEC-04 電源', '본문'], reason: 'label "$label"');
+        expect(headings(tester), <String>['SEC-04 電源'], reason: 'label "$label"');
+      }
+      await pump(const KkPanel(code: '', cjk: '', semanticLabel: ' Power system ', child: KkText('본문')));
+      expect(headings(tester), <String>['Power system']);
+    });
+
     testWidgets('a head with no room for its title still names the panel', (WidgetTester tester) async {
       await pumpKk(
         tester,
@@ -1052,6 +1331,51 @@ void main() {
       final Finder titleBox = find.ancestor(of: find.text('冷却'), matching: find.byType(KkBox)).first;
       expect(tester.getSize(titleBox).width, 0);
       expect(headings(tester), <String>['SEC-04 冷却 coolant']);
+    });
+
+    testWidgets('the toggle of a head too narrow for its parts is still there to be read and pressed', (
+      WidgetTester tester,
+    ) async {
+      final List<bool> calls = <bool>[];
+      Future<void> pump(double width) {
+        return pumpKk(
+          tester,
+          KkBox(
+            width: width,
+            child: KkPanel(
+              code: 'SEC-04',
+              cjk: '冷却水圧',
+              en: 'coolant',
+              meta: '14:02:31Z',
+              collapsible: true,
+              onToggle: calls.add,
+              child: const KkText('본문'),
+            ),
+          ),
+        );
+      }
+
+      // Code, meta and toggle are 78 + 79 + 32 wide, the band 148.
+      await pump(150);
+      expect(read(tester), <String>['SEC-04 冷却水圧 coolant', '14:02:31Z', 'Collapse panel', '본문']);
+      final SemanticsNode toggle = tester.getSemantics(find.bySemanticsLabel('Collapse panel'));
+      expect(toggle, isSemantics(isButton: true, hasTapAction: true));
+      // In sight: a node that is hidden may be skipped by a screen reader.
+      expect(toggle.flagsCollection.isHidden, isFalse);
+      expect(toggle.rect.size, const Size(32, 32));
+      // What is left of the meta is read as far as it can be seen.
+      final SemanticsNode meta = tester.getSemantics(find.text('14:02:31Z'));
+      expect(meta.rect.width, closeTo(117 - tester.getRect(find.text('14:02:31Z')).left, 1e-6));
+
+      // A band of 118: the toggle begins before the text of the meta does, and
+      // a meta that cannot be seen is not read.
+      await pump(120);
+      expect(read(tester), <String>['SEC-04 冷却水圧 coolant', 'Collapse panel', '본문']);
+
+      tester.semantics.tap(find.semantics.byLabel('Collapse panel'));
+      await tester.pump();
+      expect(calls, <bool>[true]);
+      expect(read(tester), <String>['SEC-04 冷却水圧 coolant', 'Expand panel']);
     });
 
     testWidgets('widgets in the head and in the body keep their own nodes', (WidgetTester tester) async {

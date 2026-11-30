@@ -14,6 +14,9 @@ import '../widgets/pressable.dart';
 import '../widgets/text.dart';
 import 'control_style.dart';
 
+/// The gap between a segment and the focus ring around it.
+const double _ringOffset = 2;
+
 /// One segment of a [KkSegmented].
 @immutable
 class KkSegment<T> {
@@ -208,9 +211,23 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
     }
     if (target != null && target != current) {
       _nodes[target].requestFocus();
+      _reveal(target);
       if (!widget.multi) _activate(target);
     }
     return KeyEventResult.handled;
+  }
+
+  /// Scrolls the scroll views around the control as far as it takes to show
+  /// segment [index] and the focus ring around it, whichever edge the segment
+  /// is beyond.
+  ///
+  /// Tab traversal brings the segment it lands on into view. The keys that
+  /// move the focus are handled here, so they have to do it themselves.
+  void _reveal(int index) {
+    final RenderObject? box = _keys[index].currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final double reach = _ringOffset + KeikaiTheme.of(context).metrics.stroke2;
+    box.showOnScreen(rect: (Offset.zero & box.size).inflate(reach));
   }
 
   @override
@@ -425,7 +442,7 @@ class _RenderSegmentOverlay extends RenderProxyBox {
       final Rect? r = _rectOf(index, offset);
       if (r != null) {
         canvas.drawRect(
-          r.inflate(2 + ringWidth / 2),
+          r.inflate(_ringOffset + ringWidth / 2),
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeWidth = ringWidth

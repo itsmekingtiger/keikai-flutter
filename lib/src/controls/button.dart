@@ -101,6 +101,11 @@ class KkButton extends StatelessWidget {
   /// Busy: a bar scans along the bottom edge and presses are ignored. The
   /// button keeps its look, its keyboard focus and its place in the Tab order;
   /// hovering over it or pressing it shows nothing until it is done.
+  ///
+  /// A press belongs to the button as it is when the pointer goes down: one
+  /// that begins while the button is busy does nothing, even if the work is
+  /// done before the pointer is let go. For the pointer a busy button is what
+  /// a disabled one is, so a control around it gets such a press.
   final bool loading;
 
   /// What screen readers say with the button's name while it is [loading].
@@ -176,17 +181,17 @@ class KkButton extends StatelessWidget {
       KkButtonSize.lg => (m.space12, m.space6, 18.0, 18.0),
     };
     final bool busy = loading && _live;
-    return KkPressable(
+    final Widget control = KkPressable(
       // A busy button is still a control. Without callbacks it would be a
       // disabled one, which cannot hold the keyboard focus: the focus would
-      // fall to the page and never come back. So the press is swallowed
-      // instead.
+      // fall to the page and never come back. So the keys are swallowed
+      // instead, and with them a press that was under way when the button
+      // went busy.
       onPressed: busy && onPressed != null ? _swallow : onPressed,
       onLongPress: busy && onLongPress != null ? _swallow : onLongPress,
       enabled: enabled,
       focusNode: focusNode,
       autofocus: autofocus,
-      cursor: busy ? SystemMouseCursors.progress : null,
       semanticLabel: semanticLabel,
       builder: (BuildContext context, KkStates raw) {
         final KkStates live = KkStateOverride.resolve(context, raw);
@@ -289,6 +294,19 @@ class KkButton extends StatelessWidget {
           ),
         );
       },
+    );
+    // Whether a press counts is settled when the pointer goes down: a busy
+    // button is left out of the hit test, so a press that begins on it never
+    // reaches the control. Swallowing it when the pointer is let go would not
+    // do. The work may be done by then, and the second click of a double
+    // click would run a short piece of work twice.
+    //
+    // Both wrappers are there whether the button is busy or not, so the
+    // control keeps its State, and the focus with it. The region shows the
+    // busy cursor, which a control that is not hit cannot do.
+    return MouseRegion(
+      cursor: busy ? SystemMouseCursors.progress : MouseCursor.defer,
+      child: IgnorePointer(ignoring: busy, child: control),
     );
   }
 }

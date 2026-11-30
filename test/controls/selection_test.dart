@@ -1,6 +1,8 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
 
+import '../layout/layout_util.dart' show testChecked;
 import '../support/harness.dart';
 import 'util.dart';
 
@@ -21,6 +23,16 @@ const List<KkRadioOption<String>> _modes = <KkRadioOption<String>>[
 /// The box of the segment (or chip) whose label is [text].
 RenderKkBox _boxAround(WidgetTester tester, String text) {
   return tester.renderObject<RenderKkBox>(find.ancestor(of: find.text(text), matching: find.byType(KkBox)).first);
+}
+
+void _noop() {}
+
+void _noopBool(bool value) {}
+
+/// Presses [key] and builds the frame that follows.
+Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
+  await tester.sendKeyEvent(key);
+  await tester.pump();
 }
 
 void main() {
@@ -113,6 +125,59 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await tester.pump();
       expect(changes.last, '6h');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the keys bring the segment they move to into view, with its focus ring', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 160,
+          child: KkScroll(
+            axis: Axis.horizontal,
+            child: Hold<int>(
+              initial: 0,
+              builder: (BuildContext context, int value, ValueChanged<int> set) => KkSegmented<int>(
+                segments: <KkSegment<int>>[for (int i = 0; i < 6; i++) KkSegment<int>(value: i, label: 'seg $i')],
+                value: value,
+                onChanged: set,
+              ),
+            ),
+          ),
+        ),
+      );
+      final ScrollPosition position = tester.state<ScrollableState>(find.byType(Scrollable)).position;
+      final Rect view = tester.getRect(find.byType(KkScroll));
+      Rect segment(int i) => tester.getRect(find.ancestor(of: find.text('SEG $i'), matching: find.byType(KkBox)).first);
+      // The ring is 2px away from the segment and 2px wide.
+      const double ring = 4;
+
+      await _press(tester, LogicalKeyboardKey.tab);
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+      expect(position.pixels, 0, reason: 'the second segment was in view already');
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+      expect(segment(2).right + ring, moreOrLessEquals(view.right, epsilon: 0.01), reason: 'no further than needed');
+      final double third = position.pixels;
+      await _press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(position.pixels, third, reason: 'the second segment is still in view');
+      await _press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(position.pixels, 0);
+
+      await _press(tester, LogicalKeyboardKey.end);
+      expect(position.pixels, position.maxScrollExtent);
+      expect(view.left <= segment(5).left - ring && segment(5).right <= view.right, isTrue);
+      await _press(tester, LogicalKeyboardKey.home);
+      expect(position.pixels, 0);
+      await _press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(position.pixels, position.maxScrollExtent, reason: 'wraps to the last segment');
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+      expect(position.pixels, 0, reason: 'wraps to the first segment');
+
+      // The view was scrolled away from the focus: the next segment is before the view, not after it.
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+      expect(segment(1).left - ring, moreOrLessEquals(view.left, epsilon: 0.01));
       expect(tester.takeException(), isNull);
     });
 
@@ -260,6 +325,32 @@ void main() {
       expect(last, <int>{2});
     });
 
+    testWidgets('the keys bring the segment the focus moves to into view', (WidgetTester tester) async {
+      Set<int>? last;
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 120,
+          child: KkScroll(
+            axis: Axis.horizontal,
+            child: KkSegmented<int>.multi(
+              segments: channels,
+              values: const <int>{},
+              onValuesChanged: (Set<int> v) => last = v,
+            ),
+          ),
+        ),
+      );
+      final ScrollPosition position = tester.state<ScrollableState>(find.byType(Scrollable)).position;
+      expect(position.maxScrollExtent, greaterThan(0));
+      await _press(tester, LogicalKeyboardKey.tab);
+      await _press(tester, LogicalKeyboardKey.end);
+      expect(position.pixels, position.maxScrollExtent);
+      await _press(tester, LogicalKeyboardKey.home);
+      expect(position.pixels, 0);
+      expect(last, isNull, reason: 'the focus moved, nothing was toggled');
+    });
+
     testWidgets('announces toggle buttons', (WidgetTester tester) async {
       final SemanticsHandle handle = tester.ensureSemantics();
       await pumpKk(
@@ -353,6 +444,61 @@ void main() {
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       expect(removed, 1);
+    });
+
+    testChecked('input: a label too long for the space gives way and the remove button stays in the chip', (
+      WidgetTester tester,
+    ) async {
+      int removed = 0;
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 200,
+          alignment: Alignment.topLeft,
+          child: KkWrap(
+            gap: 8,
+            children: <Widget>[
+              KkChip.input(label: 'operator.seven@command.keikai.example', cjk: '宛先', onRemove: () => removed++),
+            ],
+          ),
+        ),
+      );
+      final Rect chip = tester.getRect(find.byType(KkChip));
+      expect(chip.width, 200, reason: 'the chip takes the width there is');
+      final Finder remove = find.byType(KkIcon);
+      final Rect button = tester.getRect(find.ancestor(of: remove, matching: find.byType(KkBox)).first);
+      expect(button.size, const Size(20, 20));
+      expect(chip.right - button.right, 5, reason: 'the button keeps its place at the end of the chip');
+      // The word before the label is whole; the label ends in an ellipsis, 6px before the button.
+      final Finder label = find.text('OPERATOR.SEVEN@COMMAND.KEIKAI.EXAMPLE');
+      final RenderParagraph text = tester.renderObject<RenderParagraph>(label);
+      expect(text.overflow, TextOverflow.ellipsis);
+      expect(text.didExceedMaxLines, isTrue);
+      expect(button.left - tester.getRect(label).right, moreOrLessEquals(6, epsilon: 0.01));
+      expect(tester.getRect(find.text('宛先')).left - chip.left, 13);
+      await tester.tapAt(button.center);
+      expect(removed, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked('a label that fits keeps its own width, whatever the room', (WidgetTester tester) async {
+      const List<Widget> chips = <Widget>[
+        KkChip(label: 'add note', icon: KkIcons.plus, onPressed: _noop),
+        KkChip.filter(label: 'critical', cjk: '警報', selected: true, onSelected: _noopBool),
+        KkChip.suggestion(label: 'last 24h', onPressed: _noop),
+        KkChip.input(label: 'coolant', cjk: '冷却', onRemove: _noop),
+      ];
+      // In a wrap each chip is offered the whole width; in a row it is asked how wide it would like to be.
+      await pumpKk(tester, const KkWrap(gap: 8, children: chips));
+      final List<double> offered = <double>[for (final Element e in find.byType(KkChip).evaluate()) e.size!.width];
+      for (final String label in <String>['ADD NOTE', 'CRITICAL', 'LAST 24H', 'COOLANT']) {
+        final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text(label));
+        expect(text.size.width, text.getMaxIntrinsicWidth(double.infinity), reason: label);
+        expect(text.didExceedMaxLines, isFalse, reason: label);
+      }
+      await pumpKk(tester, const KkRow(shrinkWrap: true, gap: 8, children: chips));
+      final List<double> asked = <double>[for (final Element e in find.byType(KkChip).evaluate()) e.size!.width];
+      expect(offered, asked);
     });
 
     testWidgets('disabled: offline outline, faint ink, no callbacks', (WidgetTester tester) async {
@@ -590,6 +736,73 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.end);
       await tester.pump();
       expect(changes.last, 'remote');
+    });
+
+    testWidgets('the keys bring the option they choose into view, with its focus ring', (WidgetTester tester) async {
+      final List<int> changes = <int>[];
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 300,
+          height: 120,
+          child: KkScroll(
+            child: KkColumn(
+              shrinkWrap: true,
+              cross: KkCrossAlign.start,
+              children: <Widget>[
+                Hold<int>(
+                  initial: 0,
+                  onChanged: changes.add,
+                  builder: (BuildContext context, int value, ValueChanged<int> set) => KkRadioGroup<int>(
+                    options: <KkRadioOption<int>>[
+                      for (int i = 0; i < 8; i++) KkRadioOption<int>(value: i, label: 'bus $i'),
+                    ],
+                    value: value,
+                    onChanged: set,
+                  ),
+                ),
+                KkButton(label: 'apply', onPressed: () {}),
+              ],
+            ),
+          ),
+        ),
+      );
+      final ScrollPosition position = tester.state<ScrollableState>(find.byType(Scrollable)).position;
+      final Rect view = tester.getRect(find.byType(KkScroll));
+      final Finder marks = find.descendant(of: find.byType(KkRadioGroup<int>), matching: find.byType(CustomPaint));
+      Rect mark(int i) => tester.getRect(marks.at(i));
+      // The ring is 2px away from the mark and 2px wide.
+      const double ring = 4;
+
+      await _press(tester, LogicalKeyboardKey.tab);
+      for (int i = 1; i <= 4; i++) {
+        await _press(tester, LogicalKeyboardKey.arrowDown);
+        expect(position.pixels, 0, reason: 'option $i was in view already');
+      }
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      expect(changes.last, 5);
+      expect(mark(5).bottom + ring, moreOrLessEquals(view.bottom, epsilon: 0.01), reason: 'no further than needed');
+      final double sixth = position.pixels;
+      await _press(tester, LogicalKeyboardKey.arrowUp);
+      expect(position.pixels, sixth, reason: 'option 4 is still in view');
+
+      await _press(tester, LogicalKeyboardKey.end);
+      expect(changes.last, 7);
+      expect(mark(7).bottom + ring, moreOrLessEquals(view.bottom, epsilon: 0.01));
+      await _press(tester, LogicalKeyboardKey.home);
+      expect(position.pixels, 0);
+      await _press(tester, LogicalKeyboardKey.arrowUp);
+      expect(mark(7).bottom + ring, moreOrLessEquals(view.bottom, epsilon: 0.01), reason: 'wraps to the last option');
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      expect(position.pixels, 0, reason: 'wraps to the first option');
+
+      // The view was scrolled away from the focus: the next option is above the view, not below it.
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      expect(changes.last, 1);
+      expect(mark(1).top - ring, moreOrLessEquals(view.top, epsilon: 0.01));
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('with nothing chosen Tab lands on the first live option', (WidgetTester tester) async {

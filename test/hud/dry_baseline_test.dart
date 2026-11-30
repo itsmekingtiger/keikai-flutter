@@ -120,6 +120,36 @@ void main() {
         expect(baselineOf(_box(tester, body)), isNull);
       }
     });
+
+    testChecked('the head measures dry as it is laid out, with its toggle moved back into the band or not', (
+      WidgetTester tester,
+    ) async {
+      // Code, meta, toggle and hazard are 237 wide: more than the band, as
+      // wide as the band, and less.
+      for (final double? width in <double?>[20, 150, 202, 239, 320, null]) {
+        const Widget panel = KkPanel(
+          code: 'SEC-04',
+          cjk: '区画',
+          en: 'sector',
+          meta: '14:02:31Z',
+          level: KkLevel.critical,
+          collapsible: true,
+          boot: false,
+          child: KkText('内容'),
+        );
+        await pumpKk(tester, _baselineRow(width == null ? panel : KkBox(width: width, child: panel)));
+        expect(tester.takeException(), isNull, reason: 'width $width');
+        _expectDryRow(tester);
+        final RenderBox head = _private(tester, '_HeadRow');
+        expect(head.getDryLayout(head.constraints), head.size, reason: 'width $width');
+        // The head has the baseline of its text wherever the toggle is put.
+        expect(baselineOf(head), isNotNull, reason: 'width $width');
+        final RenderBox toggle = _box(tester, find.byType(KkPressable));
+        final double left = toggle.localToGlobal(Offset.zero).dx - head.localToGlobal(Offset.zero).dx;
+        expect(left, greaterThanOrEqualTo(0), reason: 'width $width');
+        if (head.size.width >= 32) expect(left + 32, lessThanOrEqualTo(head.size.width + 1e-6), reason: 'width $width');
+      }
+    });
   });
 
   group('KkFillColumn', () {

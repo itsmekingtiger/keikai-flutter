@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -450,6 +451,247 @@ void main() {
       expect(presses, 0);
       expect(holds, 0);
       expect(surfaceOf(tester, find.byType(KkButton)).edge, c.signal, reason: 'the live look');
+    });
+
+    /// A button that is busy for as long as [loading] says, 20px in from the
+    /// corner of the screen.
+    Future<void> pumpBusy(
+      WidgetTester tester,
+      ValueNotifier<bool> loading, {
+      VoidCallback? onPressed,
+      VoidCallback? onLongPress,
+    }) => pumpKk(
+      tester,
+      ValueListenableBuilder<bool>(
+        valueListenable: loading,
+        builder: (BuildContext context, bool busy, Widget? child) =>
+            KkButton(label: 'engage', loading: busy, onPressed: onPressed, onLongPress: onLongPress),
+      ),
+      padding: const EdgeInsets.all(20),
+    );
+
+    double plateTop(WidgetTester tester) => tester.getTopLeft(find.byType(KkSurface)).dy;
+
+    testWidgets(
+      'a press that begins while it is busy does nothing, even if the work ends before the pointer is let go',
+      (WidgetTester tester) async {
+        final ValueNotifier<bool> loading = ValueNotifier<bool>(true);
+        addTearDown(loading.dispose);
+        int presses = 0;
+        await pumpBusy(tester, loading, onPressed: () => presses++);
+        expect(plateTop(tester), 20);
+
+        final TestGesture press = await tester.startGesture(tester.getCenter(find.byType(KkButton)));
+        await tester.pump(const Duration(milliseconds: 100));
+        loading.value = false;
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(tester.widget<KkButton>(find.byType(KkButton)).loading, isFalse);
+        expect(plateTop(tester), 20, reason: 'the press began on a busy button: it shows nothing');
+        await press.up();
+        await tester.pump();
+        expect(presses, 0, reason: 'the press began on a busy button');
+
+        // The next press begins on a button that is done.
+        await tester.tap(find.byType(KkButton));
+        expect(presses, 1);
+      },
+    );
+
+    testWidgets('the second click of a double click on a button with short work is not a second press', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<bool> loading = ValueNotifier<bool>(false);
+      addTearDown(loading.dispose);
+      int presses = 0;
+      await pumpBusy(
+        tester,
+        loading,
+        onPressed: () {
+          presses++;
+          // Work that takes 200ms.
+          loading.value = true;
+          Timer(const Duration(milliseconds: 200), () => loading.value = false);
+        },
+      );
+      final Offset at = tester.getCenter(find.byType(KkButton));
+      final TestGesture mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+      await mouse.addPointer(location: at);
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+
+      await mouse.down(at);
+      await tester.pump(const Duration(milliseconds: 60));
+      await mouse.up();
+      await tester.pump();
+      expect(presses, 1);
+
+      // The button goes down again 160ms into the work and comes up 20ms
+      // after the work is done.
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(tester.widget<KkButton>(find.byType(KkButton)).loading, isTrue);
+      await mouse.down(at);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump();
+      expect(tester.widget<KkButton>(find.byType(KkButton)).loading, isFalse);
+      expect(plateTop(tester), 20, reason: 'no pressed look for a click that began on a busy button');
+      await mouse.up();
+      await tester.pump();
+      expect(presses, 1, reason: 'the second click began on a busy button');
+
+      // A third click, on the button that is done, starts the work again.
+      await mouse.down(at);
+      await tester.pump(const Duration(milliseconds: 60));
+      await mouse.up();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(presses, 2);
+    });
+
+    testWidgets('a hold that begins while it is busy is not a long press, however long it lasts', (
+      WidgetTester tester,
+    ) async {
+      for (final bool withPress in <bool>[false, true]) {
+        final ValueNotifier<bool> loading = ValueNotifier<bool>(true);
+        addTearDown(loading.dispose);
+        int presses = 0;
+        int holds = 0;
+        await pumpBusy(tester, loading, onPressed: withPress ? () => presses++ : null, onLongPress: () => holds++);
+
+        final TestGesture hold = await tester.startGesture(tester.getCenter(find.byType(KkButton)));
+        await tester.pump(const Duration(milliseconds: 100));
+        loading.value = false;
+        await tester.pump();
+        // Well past the half second of a long press.
+        await tester.pump(const Duration(milliseconds: 700));
+        expect(holds, 0, reason: 'the hold began on a busy button');
+        expect(plateTop(tester), 20);
+        await hold.up();
+        await tester.pump();
+        expect(holds, 0);
+        expect(presses, 0);
+
+        await tester.longPress(find.byType(KkButton));
+        expect(holds, 1, reason: 'a hold on the button that is done');
+        expect(presses, 0);
+      }
+    });
+
+    testWidgets('a press that is let go on a button that has gone busy is swallowed', (WidgetTester tester) async {
+      final ValueNotifier<bool> loading = ValueNotifier<bool>(false);
+      addTearDown(loading.dispose);
+      int presses = 0;
+      int holds = 0;
+      await pumpBusy(tester, loading, onPressed: () => presses++, onLongPress: () => holds++);
+
+      final TestGesture press = await tester.startGesture(tester.getCenter(find.byType(KkButton)));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(plateTop(tester), 21, reason: 'the pressed look of a live button');
+      loading.value = true;
+      await tester.pump();
+      expect(plateTop(tester), 20, reason: 'no pressed look while it is busy');
+      await press.up();
+      await tester.pump();
+      expect(presses, 0);
+
+      // The same for a hold that is still short of a long press when the
+      // button goes busy.
+      loading.value = false;
+      await tester.pump();
+      final TestGesture hold = await tester.startGesture(tester.getCenter(find.byType(KkButton)));
+      await tester.pump(const Duration(milliseconds: 100));
+      loading.value = true;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+      await hold.up();
+      await tester.pump();
+      expect(holds, 0);
+      expect(presses, 0);
+    });
+
+    testWidgets('the mouse shows the busy cursor over it, and the hand and the hover look when it is done', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<bool> loading = ValueNotifier<bool>(true);
+      addTearDown(loading.dispose);
+      await pumpBusy(tester, loading, onPressed: () {});
+      await hoverOn(tester, find.byType(KkButton));
+      // A mouse of the test framework is device 1.
+      MouseCursor? cursor() => RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
+      expect(cursor(), SystemMouseCursors.progress);
+      expect(surfaceOf(tester, find.byType(KkButton)).fill, c.bg100);
+
+      // The pointer has not moved, and it is over a button that can be
+      // pressed now.
+      loading.value = false;
+      await tester.pump();
+      await tester.pump();
+      expect(cursor(), SystemMouseCursors.click);
+      expect(surfaceOf(tester, find.byType(KkButton)).fill, c.bg300);
+
+      loading.value = true;
+      await tester.pump();
+      await tester.pump();
+      expect(cursor(), SystemMouseCursors.progress);
+      expect(surfaceOf(tester, find.byType(KkButton)).fill, c.bg100);
+    });
+
+    testWidgets('for the pointer a busy button is what a disabled one is: a control around it gets the press', (
+      WidgetTester tester,
+    ) async {
+      int rows = 0;
+      int presses = 0;
+      Widget row({required bool enabled, required bool loading}) => KkPressable(
+        onPressed: () => rows++,
+        builder: (BuildContext context, KkStates states) => KkBox(
+          width: 300,
+          height: 60,
+          alignment: Alignment.centerLeft,
+          child: KkButton(label: 'engage', enabled: enabled, loading: loading, onPressed: () => presses++),
+        ),
+      );
+      await pumpKk(tester, row(enabled: false, loading: false));
+      await tester.tap(find.byType(KkButton));
+      expect((rows, presses), (1, 0), reason: 'a disabled button');
+
+      await pumpKk(tester, row(enabled: true, loading: true));
+      await tester.tap(find.byType(KkButton));
+      expect((rows, presses), (2, 0), reason: 'a busy button');
+
+      await pumpKk(tester, row(enabled: true, loading: false));
+      await tester.tap(find.byType(KkButton));
+      expect((rows, presses), (2, 1), reason: 'a live button takes the press itself');
+    });
+
+    testWidgets('screen readers are not offered a press while it is busy', (WidgetTester tester) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      final ValueNotifier<bool> loading = ValueNotifier<bool>(true);
+      addTearDown(loading.dispose);
+      int presses = 0;
+      await pumpBusy(tester, loading, onPressed: () => presses++, onLongPress: () {});
+      expect(
+        tester.getSemantics(find.text('ENGAGE')),
+        isSemantics(
+          label: 'ENGAGE',
+          value: 'Loading',
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          isFocusable: true,
+          hasTapAction: false,
+          hasLongPressAction: false,
+        ),
+      );
+
+      loading.value = false;
+      await tester.pump();
+      final SemanticsNode node = tester.getSemantics(find.text('ENGAGE'));
+      expect(
+        node,
+        isSemantics(label: 'ENGAGE', value: '', isButton: true, hasTapAction: true, hasLongPressAction: true),
+      );
+      tester.semantics.tap(find.semantics.byLabel('ENGAGE'));
+      expect(presses, 1);
+      handle.dispose();
     });
 
     testWidgets('screen readers hear a button that is busy, not one that is disabled', (WidgetTester tester) async {

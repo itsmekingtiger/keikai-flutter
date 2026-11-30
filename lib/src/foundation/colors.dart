@@ -3,8 +3,22 @@ import 'package:flutter/painting.dart';
 
 import 'level.dart';
 
-/// `color-mix(in srgb, a amount, b)`: [amount] of [a] over [b].
-Color kkMix(Color a, double amount, Color b) => Color.lerp(b, a, amount)!;
+/// `color-mix(in srgb, a amount, b)`: [amount] of [a] mixed with [b], where
+/// [amount] runs from 0 (all [b]) to 1 (all [a]) and stops at both ends.
+///
+/// As in CSS the colours are mixed premultiplied: a translucent colour counts
+/// for less, by its alpha. Mixing with a transparent colour therefore only
+/// fades the other one, as [kkFade] does, and leaves its hue alone. Two opaque
+/// colours are mixed channel by channel.
+Color kkMix(Color a, double amount, Color b) {
+  final double t = amount.clamp(0.0, 1.0);
+  final double wa = a.a * t;
+  final double wb = b.a * (1 - t);
+  final double alpha = wa + wb;
+  // How much of what can be seen is [a]. Where nothing can be seen the amount
+  // itself stands in, so that the ends are still [b] and [a] exactly.
+  return Color.lerp(b, a, alpha > 0 ? wa / alpha : t)!.withValues(alpha: alpha);
+}
 
 /// `color-mix(in srgb, c amount, transparent)`: [c] at [opacity] of its own alpha.
 Color kkFade(Color c, double opacity) => c.withValues(alpha: c.a * opacity);
@@ -20,7 +34,9 @@ class KkGlow {
   /// Width of the solid ring drawn just outside the surface.
   final double ring;
 
-  /// CSS blur radius of the halo (the Gaussian sigma is half of it).
+  /// Blur radius of the halo as a CSS `box-shadow` counts it: the deviation of
+  /// the Gaussian is half of it. The length of a CSS `drop-shadow()` is that
+  /// deviation itself, so it goes in here doubled.
   final double blur;
 
   /// Opacity of the halo.
@@ -194,8 +210,9 @@ class KkColors {
   /// Alarm panels, critical AlertBar.
   KkGlow get glowAlert => KkGlow(color: alert, blur: 22, alpha: 0.45);
 
-  /// Phosphor bloom of a live trace line.
-  KkGlow get glowTrace => KkGlow(color: nominal, ring: 0, blur: 4, alpha: 0.6);
+  /// Phosphor bloom of a live trace line. The token is the `0 0 4px` of a
+  /// `drop-shadow()`: a deviation of 4, which is a blur radius of 8.
+  KkGlow get glowTrace => KkGlow(color: nominal, ring: 0, blur: 8, alpha: 0.6);
 
   /// The six-step intensity ramp used by Heatmap and Waterfall, from nearly
   /// black to hot: signal at 8 / 22 / 42 / 68 / 100 % over [bg000], then ink.

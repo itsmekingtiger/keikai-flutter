@@ -128,6 +128,24 @@ class _KkDataLogState extends State<KkDataLog> {
 
   static Object _idOf(KkLogEntry entry) => entry.id ?? entry;
 
+  /// A key for each of [entries] that no other line of the list has: the id of the line, and for a line whose
+  /// id older lines have as well, a [_Repeat] of it.
+  ///
+  /// The rows of the list are found by these keys, and the list must never hold two rows with one key. The
+  /// lines that share an id are counted from the oldest one, so that a new line leaves the keys of the others
+  /// as they are.
+  List<Object> _keysOf(List<KkLogEntry> entries) {
+    final Map<Object, int> seen = <Object, int>{};
+    final List<Object> keys = List<Object>.filled(entries.length, 0);
+    for (int n = 0; n < entries.length; n++) {
+      final int i = widget.newestFirst ? entries.length - 1 - n : n;
+      final Object id = _idOf(entries[i]);
+      final int older = seen.update(id, (int count) => count + 1, ifAbsent: () => 0);
+      keys[i] = older == 0 ? id : _Repeat(id, older);
+    }
+    return keys;
+  }
+
   bool _atNewestEnd() {
     final ScrollController c = _controller;
     if (!c.hasClients) return true;
@@ -204,6 +222,9 @@ class _KkDataLogState extends State<KkDataLog> {
       ),
     );
 
+    final List<Object> keys = _keysOf(entries);
+    final Map<Object, int> indexOf = <Object, int>{for (int i = 0; i < keys.length; i++) keys[i]: i};
+
     Widget rows = ListView.builder(
       controller: _controller,
       primary: false,
@@ -211,11 +232,15 @@ class _KkDataLogState extends State<KkDataLog> {
       padding: EdgeInsets.zero,
       itemExtent: widget.rowHeight,
       itemCount: entries.length,
+      // A row goes with its line when lines come and go around it. Left to itself the list matches rows by
+      // their place, and a line that moved would get a new row: its wipe would start again, and the press and
+      // the focus it had would be gone.
+      findChildIndexCallback: (Key key) => key is ValueKey<Object> ? indexOf[key.value] : null,
       itemBuilder: (BuildContext context, int index) {
         final KkLogEntry entry = entries[index];
         final Object id = _idOf(entry);
         return _LogRow(
-          key: ValueKey<Object>(id),
+          key: ValueKey<Object>(keys[index]),
           entry: entry,
           height: widget.rowHeight,
           timeWidth: widget.timeWidth,
@@ -246,8 +271,26 @@ class _KkDataLogState extends State<KkDataLog> {
     // (inside a row, a horizontal scroller) the log takes a sensible one.
     final double fallback =
         widget.timeWidth + widget.sourceWidth + widget.levelWidth + 5 * m.space3 + 2 * m.stroke1 + 280;
-    return _FallbackWidth(width: fallback, child: widget.boot ? KkBoot(child: log) : log);
+    return _FallbackWidth(
+      width: fallback,
+      child: widget.boot ? KkBoot(child: log) : log,
+    );
   }
+}
+
+/// The key of a line whose id [older] older lines of the list have as well.
+@immutable
+class _Repeat {
+  const _Repeat(this.id, this.older);
+
+  final Object id;
+  final int older;
+
+  @override
+  bool operator ==(Object other) => other is _Repeat && other.id == id && other.older == older;
+
+  @override
+  int get hashCode => Object.hash(id, older);
 }
 
 /// Gives its child [width] when the parent sets no limit on the width, and
@@ -361,7 +404,10 @@ class _LogRowState extends State<_LogRow> {
             if (widget.timeWidth > 0)
               _cell(widget.timeWidth, KkText.num(e.time, size: 12, height: 1.5, color: critical ? c.ink : c.inkDim)),
             if (widget.sourceWidth > 0)
-              _cell(widget.sourceWidth, KkText.num(e.source, size: 12, height: 1.5, color: critical ? c.ink : c.signal)),
+              _cell(
+                widget.sourceWidth,
+                KkText.num(e.source, size: 12, height: 1.5, color: critical ? c.ink : c.signal),
+              ),
             if (widget.levelWidth > 0)
               _cell(
                 widget.levelWidth,
@@ -420,7 +466,10 @@ class _LogRowState extends State<_LogRow> {
         builder: (BuildContext context, KkStates states) => animated(states.focused),
       );
     } else {
-      row = Semantics(label: label, child: ExcludeSemantics(child: animated(false)));
+      row = Semantics(
+        label: label,
+        child: ExcludeSemantics(child: animated(false)),
+      );
     }
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),

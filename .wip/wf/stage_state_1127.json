@@ -19,5 +19,19 @@
   "attack:hud-panel": "done",
   "attack:ctl-plates": "stopped",
   "repair:hud-panel": "stopped"
+ },
+ "wf_e9318727-326": {
+  "attack:effects": "done",
+  "repair:grid": "done",
+  "fix:tokens-colors": "done",
+  "attack:tokens-colors": "stopped",
+  "attack:screen-split": "stopped"
+ },
+ "wf_8b33d8cd-073": {
+  "repair:hud-panel": "done",
+  "attack:ctl-plates": "done",
+  "repair:ctl-plates": "done",
+  "fix:hud-matrix-log": "stopped",
+  "fix:ctl-choice": "stopped"
  }
 }

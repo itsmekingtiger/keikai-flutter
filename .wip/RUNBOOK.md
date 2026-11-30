@@ -137,3 +137,40 @@ made by `test/example/capture_test.dart` with `--update-goldens` and `tool/assem
 - Explanations short and clear, in Korean. The user's e-mail address is private.
 - Workflows were approved for this session (ultracode was on on 11-27). If it is off on Monday, ask before
   launching one.
+
+## 10. Shas on 11-27
+
+- main = 71bf9bb (analyze clean, 2,242 tests pass). wip/review-state = b4e6380 (two commits on top of main).
+- Scheduled task for Monday: trig_01EC74uD2X8nUKYxbEGVjB9V (2026-11-30 12:05 UTC, fires into this session).
+- Both fix workflows (wf_4338d661-03c, wf_7bb44fe3-8bb) are stopped; their journals cannot be resumed after a
+  container loss, which is why fix-7a and fix-7b start every group at its stage from the saved results.
+
+## 11. Monday 11-30 (resumed 12:06 UTC, container and state were intact)
+
+- Running: fix-7a = wf_e9318727-326 (task w7zjprn23), fix-7b = wf_8b33d8cd-073 (task wsrwj2csj).
+- find-3 launched at the same time was refused by the permission classifier (a third workflow side by side).
+  Do not work around it: launch find-3 only when one of the two fix workflows has finished, then find-4, find-5.
+- Check in about every hour: `python3 $N/jsum.py wf_e9318727-326 wf_8b33d8cd-073`, land finished groups (section 6).
+
+### 11.1 Check-in 13:15 UTC
+
+- Three stages done and replayed into REPO (34 commits on top of 71bf9bb, plus one changelog commit):
+  effects 01-06 (attack found nothing, no repair), grid 01-06, hud-panel 01-13, ctl-plates 01-09.
+  Goldens regenerated in REPO after the replay (old ones in `N/gold-before-1130`), then verify and push.
+- Still running: fix-7a lane 1 tokens-colors (attack) -> text-frame -> box-layers; lane 2 screen-split (attack)
+  -> flex (attack). fix-7b lane 1 hud-matrix-log (fix) -> hud-alarms; lane 2 ctl-choice (fix) -> ctl-slider
+  -> ctl-feedback.
+- Follow-ups that the repairs left to other files (run them as one more fix group when the files are free):
+  1. `lib/src/motion/entrances.dart`: a KkOneShot below a `Visibility` that turns from hidden to shown plays
+     again (read `Visibility.of(context)` in `_KkOneShotState.didChangeDependencies`), so the entrances of a
+     KkPanel body replay on expand as `display: none` does on the web. Decide for KkTabView(maintainState: true)
+     too. The test 'an entrance in a body that starts collapsed never jumps from nothing to done' accepts both.
+  2. `lib/src/controls/status_tag.dart`: an inherited scope (outline ink, plate colour, text on the plate) that
+     KkStatusTag reads when it has neither `color` nor `onColor`; KkPanel wraps `trailing` in it and `_onBand`
+     goes. Tests 'status tags in the head take the ink of the band' and '... keeps everything but its colours'.
+  3. `lib/src/widgets/pressable.dart`: a way to end presses in progress and build no pointer recognizers
+     while keeping the focus node and the keys (KkButton then needs no IgnorePointer wrapper); a key held
+     through a busy period presses again at the first repeat after it.
+  4. Small notes: KkMarquee's intrinsic width is 0; a glitch in flight plays on when motion is switched off;
+     the root flash of KkGlitch is painted outside the slice; `KkPanel(code: '')` draws an empty code block;
+     at fractional pixel ratios KkSplit panes, table columns and line patterns snap to logical pixels.

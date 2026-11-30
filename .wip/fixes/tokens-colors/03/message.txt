@@ -1,0 +1,3 @@
+Widen the glow of KkTrace to the drop shadow of the design
+
+The glow-trace token and the glow of a trace with a level are lengths of a CSS drop-shadow(), which is the deviation of the blur itself, while KkGlow.blur is a box-shadow blur radius of twice its deviation. Both lengths were copied as they stand, so the bloom of a trace was half as wide as designed. glowTrace is now a blur of 8 and the glow of a levelled or coloured trace a blur of 6, the way the button and FAB glows already convert theirs.

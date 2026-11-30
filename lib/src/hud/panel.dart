@@ -123,10 +123,20 @@ class KkPanel extends StatefulWidget {
   /// off at the body: it is never painted over the frame or past it.
   final bool scrollBody;
 
-  /// Show a toggle in the head that hides the body and the spine.
+  /// Show a toggle in the head that hides the body and the spine. In a head
+  /// too narrow for all its parts the toggle keeps the end of the band, and
+  /// the meta and the code are cut off where it begins.
   ///
-  /// A hidden body stays in the tree and keeps its State: what runs by itself
-  /// in it, such as a countdown, runs on.
+  /// A hidden body stays in the tree and keeps its State. It is laid out and
+  /// it moves on out of sight, only not painted: a countdown counts, a meter
+  /// steps to its new value, a strobe keeps time with the rest of the screen.
+  /// So the body is up to date in the frame it comes back.
+  ///
+  /// The entrances of what is in the body (the wipe of a readout, the bars of
+  /// a chart) play once, when the body is built, shown or not: in a panel
+  /// that starts collapsed they play out of sight. They are not played again
+  /// when the body comes back. With [boot], the body itself flickers on each
+  /// time.
   final bool collapsible;
 
   /// Whether the body is hidden. When null the panel keeps this state itself.
@@ -141,7 +151,8 @@ class KkPanel extends StatefulWidget {
   /// Draw the four corner brackets.
   final bool brackets;
 
-  /// Play the entrance (wipe, head grow, body flicker) when first shown.
+  /// Play the entrance (wipe, head grow, body flicker) when first shown, and
+  /// the body flicker again each time a collapsed body comes back.
   final bool boot;
 
   /// Overrides the frame colour (signal; alert when critical; offline).
@@ -158,6 +169,10 @@ class KkPanel extends StatefulWidget {
   /// The head band is the heading of the panel: it says this, or [code],
   /// [cjk] and [en] as one name. [meta], [trailing] and the body are read
   /// after it, each for itself.
+  ///
+  /// A string that is empty or blank says nothing. Such a label is no label,
+  /// such a code or title is left out of the name, and a panel with nothing
+  /// left to say has no heading.
   final String? semanticLabel;
 
   /// The body.
@@ -253,10 +268,16 @@ class _KkPanelState extends State<KkPanel> {
           child: body,
         );
       }
-      // A collapsed body is hidden, not removed: it takes no room, is not
-      // painted, hit, read or focused and its animations rest, but its State
-      // is kept, so a countdown in it counts on and a list stays scrolled.
-      body = Visibility(visible: !collapsed, maintainState: true, child: body);
+      // A collapsed body is hidden, not removed: it takes no room and is not
+      // painted, hit, read or focused, but its State is kept, so a countdown
+      // in it counts on and a list stays scrolled.
+      //
+      // Its tickers are left running. A muted ticker is not paused: its clock
+      // runs on and only its callbacks stop, so everything in the body would
+      // be one frame behind when it came back. A number that changed out of
+      // sight would stand at its old value in that frame, a strobe would be
+      // out of step, and an entrance would be blank and then done.
+      body = Visibility(visible: !collapsed, maintainState: true, maintainAnimation: true, child: body);
     }
 
     Widget panel = KkBox(
@@ -288,24 +309,24 @@ class _KkPanelState extends State<KkPanel> {
     final String? meta = widget.meta;
     final bool hasMeta = meta != null || widget.trailing.isNotEmpty;
     // The band is the heading of the panel and says its code and title once,
-    // as one name, whatever room the title has. Meta, the widgets after it and
-    // the toggle are nodes of their own under it. A panel with no name has no
-    // heading.
-    final String name = widget.semanticLabel ?? <String>[?code, ?cjk, ?en].join(' ');
+    // as one name, whatever room the title has: the code block and the title
+    // are never read for themselves. Meta, the widgets after it and the toggle
+    // are nodes of their own under it. A panel with no name has no heading,
+    // and a string that is empty or blank names nothing: joined into the name
+    // it would leave a heading that says a blank.
+    final String name = _said(widget.semanticLabel) ?? <String>[?_said(code), ?_said(cjk), ?_said(en)].join(' ');
     final bool named = name.isNotEmpty;
     final Widget band = KkBox(
       height: m.space8,
       fill: quiet ? c.bg200 : frame,
       edges: quiet ? KkEdges(bottom: KkSide(c.line, width: m.stroke1)) : null,
-      child: KkRow(
-        cross: KkCrossAlign.stretch,
-        // Code, meta, toggle and hazard keep their widths. What a narrow panel
-        // has no room for is cut off at the band, not painted beside it.
-        clip: Clip.hardEdge,
+      // Code, meta, toggle and hazard keep their widths. What a narrow panel
+      // has no room for is cut off at the band, not painted beside it, and the
+      // toggle is the last to go.
+      child: _HeadRow(
         children: <Widget>[
           if (code != null)
             ExcludeSemantics(
-              excluding: named,
               child: KkSurface(
                 shape: KkShape.slant(m.chamferLg),
                 fill: quiet ? frame : c.bg000,
@@ -329,7 +350,6 @@ class _KkPanelState extends State<KkPanel> {
               alignment: Alignment.centerLeft,
               clip: true,
               child: ExcludeSemantics(
-                excluding: named,
                 child: KkRow(
                   shrinkWrap: true,
                   cross: KkCrossAlign.baseline,
@@ -361,10 +381,8 @@ class _KkPanelState extends State<KkPanel> {
               ),
             ),
           if (widget.collapsible)
-            _PanelToggle(
-              collapsed: _isCollapsed,
-              quiet: quiet,
-              onPressed: _toggle,
+            _HeadPin(
+              child: _PanelToggle(collapsed: _isCollapsed, quiet: quiet, onPressed: _toggle),
             ),
           if (critical)
             KkHazard(
@@ -386,6 +404,13 @@ class _KkPanelState extends State<KkPanel> {
       child: band,
     );
   }
+}
+
+/// [text] as a screen reader says it: without the blanks around it, or null
+/// when it is empty or blank and says nothing.
+String? _said(String? text) {
+  final String? said = text?.trim();
+  return said == null || said.isEmpty ? null : said;
 }
 
 /// [item] of [KkPanel.trailing] as it is shown in the head: a status tag in
@@ -467,6 +492,136 @@ class _PanelToggle extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+/// The row of the head band: a [KkRow] that cuts its parts off at its right
+/// edge and keeps the toggle.
+///
+/// In the stylesheet the code block, the meta, the toggle and the hazard strip
+/// keep their widths (`flex: none`) and the band hides what does not fit
+/// (`overflow: hidden`): a narrow band loses its hazard strip, then its
+/// toggle, then its meta. A button that is cut off there can still be reached
+/// by a screen reader. Here it could not be: what is not painted is not in
+/// the semantics tree, and the pointer does not reach it either. So the row
+/// differs from the stylesheet in one thing. A [_HeadPin] that would be cut
+/// off is moved back to the end of the row, and what comes before it ends
+/// where it begins.
+class _HeadRow extends KkFlex {
+  const _HeadRow({super.children}) : super(direction: Axis.horizontal, cross: KkCrossAlign.stretch);
+
+  @override
+  RenderKkFlex createRenderObject(BuildContext context) => _RenderHeadRow();
+}
+
+/// Marks the child of a [_HeadRow] that stays in the row: the toggle.
+class _HeadPin extends SingleChildRenderObjectWidget {
+  const _HeadPin({required Widget super.child});
+
+  @override
+  _RenderHeadPin createRenderObject(BuildContext context) => _RenderHeadPin();
+}
+
+class _RenderHeadPin extends RenderProxyBox {}
+
+/// Lays the head out as a row and then puts a [_RenderHeadPin] that reaches
+/// past the right edge back inside. The clipping is done here, not by the row:
+/// the parts before a child that was moved are cut off at its left edge.
+class _RenderHeadRow extends RenderKkFlex {
+  _RenderHeadRow() : super(direction: Axis.horizontal, cross: KkCrossAlign.stretch);
+
+  /// Whether a child reaches out of the row as the row laid it out.
+  bool _overflows = false;
+
+  /// The child that was moved back into the row, and its new left edge.
+  RenderBox? _pinned;
+  double _pinnedLeft = 0;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    _overflows = false;
+    _pinned = null;
+    for (RenderBox? child = firstChild; child != null; child = childAfter(child)) {
+      final KkFlexParentData pd = child.parentData! as KkFlexParentData;
+      final Rect box = pd.offset & child.size;
+      if (box.right > size.width + 0.01 || box.top < -0.01 || box.bottom > size.height + 0.01) _overflows = true;
+      if (child is! _RenderHeadPin || _pinned != null) continue;
+      // The end of the row, or its start when the row is narrower than the child.
+      final double left = size.width > child.size.width ? size.width - child.size.width : 0;
+      if (box.left > left + 0.01) {
+        pd.offset = Offset(left, box.top);
+        _pinned = child;
+        _pinnedLeft = left;
+      }
+    }
+  }
+
+  /// What [child] is cut off at: the row, or for a part that comes before a
+  /// child that was moved, the left edge of that child.
+  Rect _clipFor(RenderObject child) {
+    final RenderBox? pinned = _pinned;
+    if (pinned != null && child != pinned) {
+      for (RenderBox? before = firstChild; before != null && before != pinned; before = childAfter(before)) {
+        if (before == child) return Rect.fromLTWH(0, 0, _pinnedLeft, size.height);
+      }
+    }
+    return Offset.zero & size;
+  }
+
+  final LayerHandle<ClipRectLayer> _rowLayer = LayerHandle<ClipRectLayer>();
+  final LayerHandle<ClipRectLayer> _beforeLayer = LayerHandle<ClipRectLayer>();
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_overflows) {
+      _rowLayer.layer = null;
+      _beforeLayer.layer = null;
+      defaultPaint(context, offset);
+      return;
+    }
+    _rowLayer.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      Offset.zero & size,
+      _paintParts,
+      oldLayer: _rowLayer.layer,
+    );
+  }
+
+  void _paintParts(PaintingContext context, Offset offset) {
+    final RenderBox? pinned = _pinned;
+    if (pinned == null) {
+      _beforeLayer.layer = null;
+      defaultPaint(context, offset);
+      return;
+    }
+    // What comes after the child that was moved lies past the edge of the row.
+    _beforeLayer.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      Rect.fromLTWH(0, 0, _pinnedLeft, size.height),
+      _paintBefore,
+      oldLayer: _beforeLayer.layer,
+    );
+    context.paintChild(pinned, offset + (pinned.parentData! as KkFlexParentData).offset);
+  }
+
+  /// Paints the parts that come before the child that was moved.
+  void _paintBefore(PaintingContext context, Offset offset) {
+    for (RenderBox? child = firstChild; child != null && child != _pinned; child = childAfter(child)) {
+      context.paintChild(child, offset + (child.parentData! as KkFlexParentData).offset);
+    }
+  }
+
+  @override
+  Rect? describeApproximatePaintClip(RenderObject child) => _overflows ? _clipFor(child) : null;
+
+  @override
+  void dispose() {
+    _rowLayer.layer = null;
+    _beforeLayer.layer = null;
+    super.dispose();
   }
 }
 
