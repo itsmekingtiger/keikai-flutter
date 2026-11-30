@@ -205,9 +205,11 @@ class _KkPanelState extends State<KkPanel> {
       final EdgeInsets pad = widget.flush ? EdgeInsets.zero : (widget.padding ?? EdgeInsets.all(m.space4));
       Widget content = widget.scrollBody ? KkScroll(padding: pad, child: child) : KkBox(padding: pad, child: child);
       if (spine != null) content = KkBox(padding: EdgeInsets.only(left: m.space6), child: content);
-      if (offline) content = ColorFiltered(colorFilter: _greyscale, child: content);
+      // The same widgets at every level: one more around the content while it
+      // is offline would build the content again, and lose its State.
       body = _PanelBody(
         spineWidth: m.space6,
+        drained: offline,
         children: <Widget>[
           content,
           if (spine != null)
@@ -384,17 +386,23 @@ class _PanelBodyParentData extends ContainerBoxParentData<RenderBox> {}
 
 /// Lays the panel body out and pins the spine (the optional second child)
 /// over its left edge, as tall as the body.
+///
+/// With [drained] the content is painted without colour; the spine keeps its
+/// own.
 class _PanelBody extends MultiChildRenderObjectWidget {
-  const _PanelBody({required this.spineWidth, super.children});
+  const _PanelBody({required this.spineWidth, required this.drained, super.children});
 
   final double spineWidth;
+  final bool drained;
 
   @override
-  _RenderPanelBody createRenderObject(BuildContext context) => _RenderPanelBody(spineWidth);
+  _RenderPanelBody createRenderObject(BuildContext context) => _RenderPanelBody(spineWidth, drained: drained);
 
   @override
   void updateRenderObject(BuildContext context, _RenderPanelBody renderObject) {
-    renderObject.spineWidth = spineWidth;
+    renderObject
+      ..spineWidth = spineWidth
+      ..drained = drained;
   }
 }
 
@@ -402,7 +410,7 @@ class _RenderPanelBody extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _PanelBodyParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _PanelBodyParentData> {
-  _RenderPanelBody(this._spineWidth);
+  _RenderPanelBody(this._spineWidth, {required bool drained}) : _drained = drained;
 
   double _spineWidth;
   double get spineWidth => _spineWidth;
@@ -411,6 +419,20 @@ class _RenderPanelBody extends RenderBox
     _spineWidth = value;
     markNeedsLayout();
   }
+
+  bool _drained;
+  bool get drained => _drained;
+  set drained(bool value) {
+    if (value == _drained) return;
+    final bool composited = alwaysNeedsCompositing;
+    _drained = value;
+    if (composited != alwaysNeedsCompositing) markNeedsCompositingBitsUpdate();
+    markNeedsPaint();
+  }
+
+  /// The greyscale filter is a layer of its own.
+  @override
+  bool get alwaysNeedsCompositing => _drained && firstChild != null;
 
   @override
   void setupParentData(RenderBox child) {
@@ -459,6 +481,30 @@ class _RenderPanelBody extends RenderBox
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       defaultHitTestChildren(result, position: position);
 
+  final LayerHandle<ColorFilterLayer> _drainLayer = LayerHandle<ColorFilterLayer>();
+
   @override
-  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+  void paint(PaintingContext context, Offset offset) {
+    final RenderBox? content = firstChild;
+    if (content == null) {
+      _drainLayer.layer = null;
+      return;
+    }
+    void paintContent(PaintingContext context, Offset offset) =>
+        context.paintChild(content, offset + (content.parentData! as _PanelBodyParentData).offset);
+    if (_drained) {
+      _drainLayer.layer = context.pushColorFilter(offset, _greyscale, paintContent, oldLayer: _drainLayer.layer);
+    } else {
+      _drainLayer.layer = null;
+      paintContent(context, offset);
+    }
+    final RenderBox? spine = childAfter(content);
+    if (spine != null) context.paintChild(spine, offset + (spine.parentData! as _PanelBodyParentData).offset);
+  }
+
+  @override
+  void dispose() {
+    _drainLayer.layer = null;
+    super.dispose();
+  }
 }

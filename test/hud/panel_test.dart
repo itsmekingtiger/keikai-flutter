@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui show Image;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
@@ -5,8 +8,56 @@ import 'package:keikai/keikai.dart';
 import '../support/harness.dart';
 
 const Key _body = ValueKey<String>('body');
+const Key _shot = ValueKey<String>('shot');
 
 Widget _content([double height = 40]) => KkBox(key: _body, height: height);
+
+/// Logs when its State is made and thrown away.
+class _Probe extends StatefulWidget {
+  const _Probe(this.log);
+
+  final List<String> log;
+
+  @override
+  State<_Probe> createState() => _ProbeState();
+}
+
+class _ProbeState extends State<_Probe> {
+  @override
+  void initState() {
+    super.initState();
+    widget.log.add('init');
+  }
+
+  @override
+  void dispose() {
+    widget.log.add('dispose');
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const KkBox(height: 20);
+}
+
+/// Reads what the repaint boundary [_shot] painted: the result gives the
+/// colour at a point of the screen.
+Future<Color Function(Offset at)> _shoot(WidgetTester tester) async {
+  final RenderRepaintBoundary boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(_shot));
+  late ByteData bytes;
+  late int width;
+  await tester.runAsync(() async {
+    final ui.Image image = await boundary.toImage();
+    width = image.width;
+    bytes = (await image.toByteData())!;
+    image.dispose();
+  });
+  return (Offset at) {
+    final Offset local = boundary.globalToLocal(at);
+    // Bytes are red, green, blue, alpha.
+    final int i = (local.dy.floor() * width + local.dx.floor()) * 4;
+    return Color.fromARGB(bytes.getUint8(i + 3), bytes.getUint8(i), bytes.getUint8(i + 1), bytes.getUint8(i + 2));
+  };
+}
 
 void main() {
   setUpAll(loadKkFonts);
@@ -185,15 +236,45 @@ void main() {
       }
     });
 
-    testWidgets('offline drains the body of colour', (WidgetTester tester) async {
-      await pumpKk(
-        tester,
-        KkBox(
-          width: 300,
-          child: KkPanel(cjk: '中継局', level: KkLevel.offline, child: _content()),
-        ),
-      );
-      expect(find.ancestor(of: find.byKey(_body), matching: find.byType(ColorFiltered)), findsOneWidget);
+    testWidgets('offline drains the body of colour, and no other level does', (WidgetTester tester) async {
+      const KkColors c = KkColors.standby;
+      for (final KkLevel? level in <KkLevel?>[null, ...KkLevel.values]) {
+        await pumpKk(
+          tester,
+          RepaintBoundary(
+            key: _shot,
+            child: KkBox(
+              width: 300,
+              child: KkPanel(
+                cjk: '中継局',
+                level: level,
+                spine: '第三',
+                frameColor: c.signal,
+                child: KkBox(key: _body, height: 40, fill: c.signal),
+              ),
+            ),
+          ),
+        );
+        final Color Function(Offset at) seen = await _shoot(tester);
+        final Color body = seen(tester.getCenter(find.byKey(_body)));
+        if (level == KkLevel.offline) {
+          // Signal orange at its own brightness: 0.2126 r + 0.7152 g + 0.0722 b.
+          expect((body.r * 255).round(), closeTo(143, 2));
+          expect(body.g, body.r);
+          expect(body.b, body.r);
+        } else {
+          expect(body, c.signal, reason: '$level');
+        }
+        // The spine is not part of the body: its glyphs keep the frame colour.
+        final Rect spine = tester.getRect(find.byType(KkTate));
+        bool orange = false;
+        for (double y = spine.top; y < spine.bottom; y++) {
+          for (double x = spine.left; x < spine.right; x++) {
+            orange = orange || seen(Offset(x, y)) == c.signal;
+          }
+        }
+        expect(orange, isTrue, reason: 'spine at $level');
+      }
     });
 
     testWidgets('frame colours follow variant, level and theme', (WidgetTester tester) async {
@@ -238,6 +319,70 @@ void main() {
 
       await pump(KkPanel(cjk: '電源', brackets: false, frameColor: s.series2, child: _content()));
       expect(frameOf().brackets, isNull);
+    });
+  });
+
+  group('KkPanel keeps what is in its body', () {
+    testWidgets('through every level, offline and back included', (WidgetTester tester) async {
+      final List<String> log = <String>[];
+      for (final KkLevel? level in <KkLevel?>[null, ...KkLevel.values, null, KkLevel.offline, KkLevel.critical]) {
+        await pumpKk(
+          tester,
+          KkBox(
+            width: 300,
+            child: KkPanel(cjk: '記録', spine: '記録', level: level, child: _Probe(log)),
+          ),
+        );
+        expect(log, <String>['init'], reason: 'after the level turned $level');
+      }
+    });
+
+    testWidgets('through every variant', (WidgetTester tester) async {
+      final List<String> log = <String>[];
+      for (final KkPanelVariant variant in <KkPanelVariant>[...KkPanelVariant.values, KkPanelVariant.standard]) {
+        await pumpKk(
+          tester,
+          KkBox(
+            width: 300,
+            child: KkPanel(cjk: '記録', variant: variant, level: KkLevel.offline, child: _Probe(log)),
+          ),
+        );
+        expect(log, <String>['init'], reason: 'after the variant turned $variant');
+      }
+    });
+
+    testWidgets('a collapsed panel stays collapsed when its level and variant change', (WidgetTester tester) async {
+      Widget panel(KkLevel? level, KkPanelVariant variant) => KkBox(
+        width: 300,
+        child: KkPanel(cjk: '補助電源', collapsible: true, level: level, variant: variant, child: _content()),
+      );
+      await pumpKk(tester, panel(null, KkPanelVariant.standard));
+      await tester.tap(find.bySemanticsLabel('Collapse panel'));
+      await tester.pump();
+      for (final KkLevel? level in <KkLevel?>[KkLevel.offline, KkLevel.critical, null]) {
+        for (final KkPanelVariant variant in KkPanelVariant.values) {
+          await pumpKk(tester, panel(level, variant));
+          expect(find.bySemanticsLabel('Expand panel'), findsOneWidget, reason: '$level, $variant');
+          expect(tester.getSize(find.byType(KkPanel)).height, 34, reason: '$level, $variant');
+        }
+      }
+    });
+
+    testWidgets('a scrolled body stays where it was when the level turns offline', (WidgetTester tester) async {
+      Widget panel(KkLevel? level) => KkBox(
+        width: 300,
+        height: 160,
+        child: KkPanel(cjk: '記録', scrollBody: true, level: level, child: _content(640)),
+      );
+      await pumpKk(tester, panel(null));
+      final double top = tester.getTopLeft(find.byKey(_body)).dy;
+      await tester.dragFrom(tester.getCenter(find.byType(KkScroll)), const Offset(0, -200));
+      await tester.pump();
+      expect(tester.getTopLeft(find.byKey(_body)).dy, top - 200);
+      for (final KkLevel? level in <KkLevel?>[KkLevel.offline, null, KkLevel.critical, KkLevel.offline]) {
+        await pumpKk(tester, panel(level));
+        expect(tester.getTopLeft(find.byKey(_body)).dy, top - 200, reason: 'after the level turned $level');
+      }
     });
   });
 
