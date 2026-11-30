@@ -287,4 +287,56 @@ void main() {
       }
     });
   });
+
+  group('KkTate takes pointer events', () {
+    testWidgets('a detector around vertical text gets the tap, as one around horizontal text does', (
+      WidgetTester tester,
+    ) async {
+      int vertical = 0;
+      int horizontal = 0;
+      await pumpKk(
+        tester,
+        KkRow(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          gap: 20,
+          children: <Widget>[
+            GestureDetector(onTap: () => vertical++, child: const KkTate('警戒', size: 40, columnWidth: 60)),
+            GestureDetector(onTap: () => horizontal++, child: const KkText.cjk('警戒', size: 40)),
+          ],
+        ),
+      );
+      final Rect column = tester.getRect(find.byType(KkTate));
+      expect(column, const Rect.fromLTWH(0, 0, 60, 80));
+      await tester.tapAt(tester.getCenter(find.byType(KkText)));
+      expect(horizontal, 1);
+      await tester.tapAt(column.center);
+      expect(vertical, 1);
+      // The whole column is the text, as the whole line box is for horizontal text: also beside a glyph.
+      await tester.tapAt(column.topLeft + const Offset(2, 2));
+      await tester.tapAt(column.bottomRight - const Offset(2, 2));
+      expect(vertical, 3);
+      // Outside it, nothing.
+      await tester.tapAt(column.centerRight + const Offset(10, 0));
+      await tester.tapAt(column.bottomCenter + const Offset(0, 10));
+      expect(vertical, 3);
+      expect(horizontal, 1);
+    });
+
+    testWidgets('a listener around it sees the pointer', (WidgetTester tester) async {
+      final List<String> log = <String>[];
+      await pumpKk(
+        tester,
+        Listener(
+          onPointerDown: (_) => log.add('down'),
+          onPointerUp: (_) => log.add('up'),
+          child: const KkTate('第三管区', size: 14, spacing: 0.12),
+        ),
+      );
+      await tester.tapAt(tester.getCenter(find.byType(KkTate)));
+      expect(log, <String>['down', 'up']);
+      await tester.tapAt(tester.getRect(find.byType(KkTate)).bottomRight + const Offset(5, 5));
+      expect(log, <String>['down', 'up']);
+    });
+  });
 }

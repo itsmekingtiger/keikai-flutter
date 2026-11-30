@@ -562,6 +562,11 @@ class RenderKkTate extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   @override
   void performLayout() => size = constraints.constrain(_natural());
 
+  /// The column takes pointer events over its whole box, as a paragraph
+  /// does, so a detector or a listener around vertical text is reached.
+  @override
+  bool hitTestSelf(Offset position) => true;
+
   @override
   void paint(PaintingContext context, Offset offset) {
     final List<TextPainter> ps = _ensurePainters();
