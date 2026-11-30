@@ -171,6 +171,77 @@ void main() {
     });
   });
 
+  group('a pinned badge is no part of its host\'s baseline', () {
+    testChecked('KkBadgeAnchor: showing the badge does not move the child in a baseline row', (
+      WidgetTester tester,
+    ) async {
+      Widget build({required bool show}) => KkRow(
+        shrinkWrap: true,
+        cross: KkCrossAlign.baseline,
+        children: <Widget>[
+          const KkText.en('alarms', size: 15),
+          KkBadgeAnchor(show: show, badge: const KkBadge(count: 3), child: const KkText.en('inbox', size: 15)),
+        ],
+      );
+      await pumpKk(tester, build(show: false), padding: const EdgeInsets.all(40));
+      expect(tester.getTopLeft(find.text('ALARMS')).dy, 40);
+      expect(tester.getTopLeft(find.text('INBOX')).dy, 40);
+
+      await tester.pumpWidget(kkHarness(build(show: true), padding: const EdgeInsets.all(40)));
+      expect(find.byType(KkBadge), findsOneWidget);
+      expect(tester.getTopLeft(find.text('ALARMS')).dy, 40);
+      expect(tester.getTopLeft(find.text('INBOX')).dy, 40, reason: 'show hides the badge without changing the layout');
+      expect(tester.getSize(find.byType(KkRow).first).height, 15);
+    });
+
+    testChecked('KkBadgeAnchor has the baseline of its child', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        const KkRow(
+          shrinkWrap: true,
+          cross: KkCrossAlign.baseline,
+          children: <Widget>[
+            KkText.en('sector', size: 12),
+            KkBadgeAnchor(
+              badge: KkBadge(count: 3),
+              child: KkBox(padding: EdgeInsets.only(top: 7), child: KkText.en('four', size: 24)),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(40),
+      );
+      final RenderBox anchor = tester.renderObject<RenderBox>(find.byType(KkBadgeAnchor));
+      final RenderBox large = tester.renderObject<RenderBox>(find.text('FOUR'));
+      final RenderBox small = tester.renderObject<RenderBox>(find.text('SECTOR'));
+      expect(baselineOf(anchor), baselineOf(large)! + 7);
+      // The two words stand on one line.
+      expect(
+        tester.getTopLeft(find.text('SECTOR')).dy + baselineOf(small)!,
+        moreOrLessEquals(tester.getTopLeft(find.text('FOUR')).dy + baselineOf(large)!, epsilon: 0.001),
+      );
+      expect(tester.getTopLeft(find.byType(KkBadgeAnchor)).dy, 40);
+    });
+
+    testChecked('KkIconButton: a badge does not move the button in a baseline row', (WidgetTester tester) async {
+      Widget build({required bool badge}) => KkRow(
+        shrinkWrap: true,
+        cross: KkCrossAlign.baseline,
+        children: <Widget>[
+          const KkText.en('alarms', size: 15),
+          KkIconButton(icon: KkIcons.bell, badge: badge ? const KkBadge(count: 3) : null, onPressed: () {}),
+        ],
+      );
+      await pumpKk(tester, build(badge: false), padding: const EdgeInsets.all(40));
+      final Rect plain = tester.getRect(find.byType(KkIconButton));
+      expect(plain.top, 40);
+
+      await tester.pumpWidget(kkHarness(build(badge: true), padding: const EdgeInsets.all(40)));
+      expect(find.byType(KkBadge), findsOneWidget);
+      expect(tester.getRect(find.byType(KkIconButton)), plain);
+      expect(tester.getTopLeft(find.text('ALARMS')).dy, 40);
+    });
+  });
+
   group('KkIconButton keeps its plate while a badge comes and goes', () {
     Widget button({required int trigger, required bool badge}) => KkIconButton(
       icon: KkIcons.refresh,

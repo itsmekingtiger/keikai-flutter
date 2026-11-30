@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -98,9 +96,9 @@ class KkBadge extends StatelessWidget {
 /// Pins a [badge] over the top-right corner of [child] (6px up, 8px out).
 ///
 /// The anchor is laid out as its child is: the child gets the constraints the
-/// anchor was given and the anchor takes the child's size, so the badge is on
-/// the corner of the child wherever a parent puts it or stretches it. The
-/// badge hangs over the edge and takes no room.
+/// anchor was given and the anchor takes the child's size and baseline, so the
+/// badge is on the corner of the child wherever a parent puts it or stretches
+/// it. The badge hangs over the edge, takes no room and moves nothing.
 class KkBadgeAnchor extends StatelessWidget {
   const KkBadgeAnchor({
     super.key,
@@ -215,25 +213,15 @@ class _RenderBadgePin extends RenderBox with SlottedContainerRenderObjectMixin<_
   @override
   double computeMaxIntrinsicHeight(double width) => _host?.getMaxIntrinsicHeight(width) ?? 0;
 
-  /// Where a badge of [badgeSize] goes on a host of [hostSize].
-  Offset _badgeOffset(Size hostSize, Size badgeSize) => Offset(hostSize.width - _right - badgeSize.width, _top);
-
   @override
   Size computeDryLayout(BoxConstraints constraints) => _host?.getDryLayout(constraints) ?? constraints.smallest;
 
-  /// The highest baseline of the host and the badge, as in a stack.
+  /// The baseline of the host alone. The badge is outside the layout, like an
+  /// absolutely positioned box in CSS: its digits must not be what a row
+  /// aligns the host by.
   @override
-  double? computeDryBaseline(BoxConstraints constraints, TextBaseline baseline) {
-    double? result = _host?.getDryBaseline(constraints, baseline);
-    final RenderBox? badge = _badge;
-    final double? d = badge?.getDryBaseline(const BoxConstraints(), baseline);
-    if (badge != null && d != null) {
-      final Size hostSize = _host?.getDryLayout(constraints) ?? constraints.smallest;
-      final double v = d + _badgeOffset(hostSize, badge.getDryLayout(const BoxConstraints())).dy;
-      result = result == null ? v : math.min(result, v);
-    }
-    return result;
-  }
+  double? computeDryBaseline(BoxConstraints constraints, TextBaseline baseline) =>
+      _host?.getDryBaseline(constraints, baseline);
 
   @override
   void performLayout() {
@@ -247,21 +235,12 @@ class _RenderBadgePin extends RenderBox with SlottedContainerRenderObjectMixin<_
     final RenderBox? badge = _badge;
     if (badge != null) {
       badge.layout(const BoxConstraints(), parentUsesSize: true);
-      (badge.parentData! as BoxParentData).offset = _badgeOffset(size, badge.size);
+      (badge.parentData! as BoxParentData).offset = Offset(size.width - _right - badge.size.width, _top);
     }
   }
 
   @override
-  double? computeDistanceToActualBaseline(TextBaseline baseline) {
-    double? result = _host?.getDistanceToActualBaseline(baseline);
-    final RenderBox? badge = _badge;
-    final double? d = badge?.getDistanceToActualBaseline(baseline);
-    if (badge != null && d != null) {
-      final double v = d + (badge.parentData! as BoxParentData).offset.dy;
-      result = result == null ? v : math.min(result, v);
-    }
-    return result;
-  }
+  double? computeDistanceToActualBaseline(TextBaseline baseline) => _host?.getDistanceToActualBaseline(baseline);
 
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
