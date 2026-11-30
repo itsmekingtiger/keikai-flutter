@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
 
+import '../layout/layout_util.dart' show testChecked;
 import '../support/harness.dart';
 
 const Key _shot = ValueKey<String>('shot');
@@ -337,6 +338,132 @@ void main() {
       expect(log, <String>['down', 'up']);
       await tester.tapAt(tester.getRect(find.byType(KkTate)).bottomRight + const Offset(5, 5));
       expect(log, <String>['down', 'up']);
+    });
+  });
+
+  group('KkWidgetHead', () {
+    // The stylesheet: a flex row with an 8px gap and 12px of padding left and right, whose meta is pushed to
+    // the right by `margin-left: auto`. The auto margin takes what is left over and nothing more.
+    const double gap = 8;
+    const double pad = 12;
+    const Key tail = ValueKey<String>('tail');
+
+    Rect title(WidgetTester tester) => tester.getRect(find.byType(KkSqueeze));
+    Rect rectOf(WidgetTester tester, String text) => tester.getRect(find.text(text));
+
+    /// The width a head takes when nothing holds it to one.
+    Future<double> natural(WidgetTester tester, KkWidgetHead head) async {
+      await pumpKk(tester, KkRow(shrinkWrap: true, children: <Widget>[head]));
+      return tester.getSize(find.byType(KkWidgetHead)).width;
+    }
+
+    testChecked('a head as wide as its content has one gap between subtitle and meta', (WidgetTester tester) async {
+      final double width = await natural(tester, const KkWidgetHead(cjk: '電源系統', en: 'power', meta: '12 / 16'));
+      final Rect cjk = title(tester);
+      final Rect en = rectOf(tester, 'POWER');
+      final Rect meta = rectOf(tester, '12 / 16');
+      expect(cjk.left, pad);
+      expect(en.left - cjk.right, closeTo(gap, 1e-6));
+      expect(meta.left - en.right, closeTo(gap, 1e-6));
+      expect(width, closeTo(pad + cjk.width + gap + en.width + gap + meta.width + pad, 1e-6));
+      // The same row is what an intrinsic measure sees.
+      final RenderBox box = tester.renderObject<RenderBox>(find.byType(KkWidgetHead));
+      expect(box.getMaxIntrinsicWidth(double.infinity), closeTo(width, 1e-6));
+      expect(box.getMinIntrinsicWidth(double.infinity), closeTo(width, 1e-6));
+    });
+
+    testChecked('a head that is just wide enough shows all of its meta', (WidgetTester tester) async {
+      const KkWidgetHead head = KkWidgetHead(cjk: '電源系統', en: 'power', meta: '12 / 16');
+      final double width = (await natural(tester, head)).ceilToDouble();
+      await pumpKk(tester, SizedBox(width: width, child: head));
+      expect(tester.getSize(find.byType(KkWidgetHead)).width, width);
+      expect(rectOf(tester, '12 / 16').right, closeTo(width - pad, 1e-6));
+      expect(rectOf(tester, '12 / 16').left - rectOf(tester, 'POWER').right, inInclusiveRange(gap, gap + 1));
+    });
+
+    testChecked('a head without meta or trailing ends with its titles', (WidgetTester tester) async {
+      final double width = await natural(tester, const KkWidgetHead(cjk: '電源系統', en: 'power'));
+      expect(width, closeTo(rectOf(tester, 'POWER').right + pad, 1e-6));
+      expect(await natural(tester, const KkWidgetHead(cjk: '電源系統')), closeTo(title(tester).right + pad, 1e-6));
+    });
+
+    testChecked('meta and trailing follow each other at the right end, one gap apart', (WidgetTester tester) async {
+      const Widget box = SizedBox(key: tail, width: 20, height: 10);
+      final double width = await natural(
+        tester,
+        const KkWidgetHead(cjk: '電源系統', en: 'power', meta: '12 / 16', trailing: box),
+      );
+      Rect meta = rectOf(tester, '12 / 16');
+      expect(meta.left - rectOf(tester, 'POWER').right, closeTo(gap, 1e-6));
+      expect(tester.getRect(find.byKey(tail)).left - meta.right, closeTo(gap, 1e-6));
+      expect(width, closeTo(tester.getRect(find.byKey(tail)).right + pad, 1e-6));
+
+      // With room to spare the free space goes before the meta, and the titles stay where they were.
+      await pumpKk(
+        tester,
+        const SizedBox(
+          width: 400,
+          child: KkWidgetHead(cjk: '電源系統', en: 'power', meta: '12 / 16', trailing: box),
+        ),
+      );
+      meta = rectOf(tester, '12 / 16');
+      expect(title(tester).left, pad);
+      expect(rectOf(tester, 'POWER').left - title(tester).right, closeTo(gap, 1e-6));
+      expect(tester.getRect(find.byKey(tail)).right, closeTo(400 - pad, 1e-6));
+      expect(tester.getRect(find.byKey(tail)).left - meta.right, closeTo(gap, 1e-6));
+      // The trailing widget is centred on the line, the meta shares the baseline of the titles.
+      final Rect row = tester.getRect(
+        find.descendant(of: find.byType(KkWidgetHead), matching: find.byType(KkRow)).first,
+      );
+      expect(tester.getRect(find.byKey(tail)).center.dy, closeTo(row.center.dy, 1e-6));
+    });
+
+    testChecked('meta or trailing alone stands at the right end', (WidgetTester tester) async {
+      expect(await natural(tester, const KkWidgetHead(meta: '12 / 16')), closeTo(2 * pad + 50.4, 0.1));
+      await pumpKk(tester, const SizedBox(width: 300, child: KkWidgetHead(meta: '12 / 16')));
+      expect(rectOf(tester, '12 / 16').right, closeTo(300 - pad, 1e-6));
+      const Widget box = SizedBox(key: tail, width: 20, height: 10);
+      expect(await natural(tester, const KkWidgetHead(trailing: box)), 2 * pad + 20);
+      await pumpKk(
+        tester,
+        const SizedBox(
+          width: 300,
+          child: KkWidgetHead(cjk: '冷却', trailing: box),
+        ),
+      );
+      expect(title(tester).left, pad);
+      expect(tester.getRect(find.byKey(tail)).right, closeTo(300 - pad, 1e-6));
+    });
+
+    testChecked('a head that is too narrow keeps its parts one gap apart and is cut at its edge', (
+      WidgetTester tester,
+    ) async {
+      await pumpKk(
+        tester,
+        const SizedBox(
+          width: 120,
+          child: KkWidgetHead(
+            cjk: '電源系統',
+            en: 'power',
+            meta: '12 / 16',
+            trailing: SizedBox(key: tail, width: 20, height: 10),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      // Nothing gives way, as in the stylesheet: the parts keep their widths and run out of the row.
+      final Rect meta = rectOf(tester, '12 / 16');
+      expect(title(tester).left, pad);
+      expect(rectOf(tester, 'POWER').left - title(tester).right, closeTo(gap, 1e-6));
+      expect(meta.left - rectOf(tester, 'POWER').right, closeTo(gap, 1e-6));
+      expect(meta.width, closeTo(50.4, 0.1));
+      expect(tester.getRect(find.byKey(tail)).left - meta.right, closeTo(gap, 1e-6));
+      expect(meta.right, greaterThan(120 - pad));
+      final RenderKkFlex row = tester.renderObject<RenderKkFlex>(
+        find.descendant(of: find.byType(KkWidgetHead), matching: find.byType(KkRow)).first,
+      );
+      expect(row.size.width, 120 - 2 * pad);
+      expect(row.describeApproximatePaintClip(row.firstChild!), Offset.zero & row.size);
     });
   });
 }
