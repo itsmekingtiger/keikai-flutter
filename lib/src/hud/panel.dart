@@ -123,7 +123,9 @@ class KkPanel extends StatefulWidget {
   /// off at the body: it is never painted over the frame or past it.
   final bool scrollBody;
 
-  /// Show a toggle in the head that hides the body and the spine.
+  /// Show a toggle in the head that hides the body and the spine. In a head
+  /// too narrow for all its parts the toggle keeps the end of the band, and
+  /// the meta and the code are cut off where it begins.
   ///
   /// A hidden body stays in the tree and keeps its State. It is laid out and
   /// it moves on out of sight, only not painted: a countdown counts, a meter
@@ -312,11 +314,10 @@ class _KkPanelState extends State<KkPanel> {
       height: m.space8,
       fill: quiet ? c.bg200 : frame,
       edges: quiet ? KkEdges(bottom: KkSide(c.line, width: m.stroke1)) : null,
-      child: KkRow(
-        cross: KkCrossAlign.stretch,
-        // Code, meta, toggle and hazard keep their widths. What a narrow panel
-        // has no room for is cut off at the band, not painted beside it.
-        clip: Clip.hardEdge,
+      // Code, meta, toggle and hazard keep their widths. What a narrow panel
+      // has no room for is cut off at the band, not painted beside it, and the
+      // toggle is the last to go.
+      child: _HeadRow(
         children: <Widget>[
           if (code != null)
             ExcludeSemantics(
@@ -376,10 +377,8 @@ class _KkPanelState extends State<KkPanel> {
               ),
             ),
           if (widget.collapsible)
-            _PanelToggle(
-              collapsed: _isCollapsed,
-              quiet: quiet,
-              onPressed: _toggle,
+            _HeadPin(
+              child: _PanelToggle(collapsed: _isCollapsed, quiet: quiet, onPressed: _toggle),
             ),
           if (critical)
             KkHazard(
@@ -482,6 +481,136 @@ class _PanelToggle extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+/// The row of the head band: a [KkRow] that cuts its parts off at its right
+/// edge and keeps the toggle.
+///
+/// In the stylesheet the code block, the meta, the toggle and the hazard strip
+/// keep their widths (`flex: none`) and the band hides what does not fit
+/// (`overflow: hidden`): a narrow band loses its hazard strip, then its
+/// toggle, then its meta. A button that is cut off there can still be reached
+/// by a screen reader. Here it could not be: what is not painted is not in
+/// the semantics tree, and the pointer does not reach it either. So the row
+/// differs from the stylesheet in one thing. A [_HeadPin] that would be cut
+/// off is moved back to the end of the row, and what comes before it ends
+/// where it begins.
+class _HeadRow extends KkFlex {
+  const _HeadRow({super.children}) : super(direction: Axis.horizontal, cross: KkCrossAlign.stretch);
+
+  @override
+  RenderKkFlex createRenderObject(BuildContext context) => _RenderHeadRow();
+}
+
+/// Marks the child of a [_HeadRow] that stays in the row: the toggle.
+class _HeadPin extends SingleChildRenderObjectWidget {
+  const _HeadPin({required Widget super.child});
+
+  @override
+  _RenderHeadPin createRenderObject(BuildContext context) => _RenderHeadPin();
+}
+
+class _RenderHeadPin extends RenderProxyBox {}
+
+/// Lays the head out as a row and then puts a [_RenderHeadPin] that reaches
+/// past the right edge back inside. The clipping is done here, not by the row:
+/// the parts before a child that was moved are cut off at its left edge.
+class _RenderHeadRow extends RenderKkFlex {
+  _RenderHeadRow() : super(direction: Axis.horizontal, cross: KkCrossAlign.stretch);
+
+  /// Whether a child reaches out of the row as the row laid it out.
+  bool _overflows = false;
+
+  /// The child that was moved back into the row, and its new left edge.
+  RenderBox? _pinned;
+  double _pinnedLeft = 0;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    _overflows = false;
+    _pinned = null;
+    for (RenderBox? child = firstChild; child != null; child = childAfter(child)) {
+      final KkFlexParentData pd = child.parentData! as KkFlexParentData;
+      final Rect box = pd.offset & child.size;
+      if (box.right > size.width + 0.01 || box.top < -0.01 || box.bottom > size.height + 0.01) _overflows = true;
+      if (child is! _RenderHeadPin || _pinned != null) continue;
+      // The end of the row, or its start when the row is narrower than the child.
+      final double left = size.width > child.size.width ? size.width - child.size.width : 0;
+      if (box.left > left + 0.01) {
+        pd.offset = Offset(left, box.top);
+        _pinned = child;
+        _pinnedLeft = left;
+      }
+    }
+  }
+
+  /// What [child] is cut off at: the row, or for a part that comes before a
+  /// child that was moved, the left edge of that child.
+  Rect _clipFor(RenderObject child) {
+    final RenderBox? pinned = _pinned;
+    if (pinned != null && child != pinned) {
+      for (RenderBox? before = firstChild; before != null && before != pinned; before = childAfter(before)) {
+        if (before == child) return Rect.fromLTWH(0, 0, _pinnedLeft, size.height);
+      }
+    }
+    return Offset.zero & size;
+  }
+
+  final LayerHandle<ClipRectLayer> _rowLayer = LayerHandle<ClipRectLayer>();
+  final LayerHandle<ClipRectLayer> _beforeLayer = LayerHandle<ClipRectLayer>();
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_overflows) {
+      _rowLayer.layer = null;
+      _beforeLayer.layer = null;
+      defaultPaint(context, offset);
+      return;
+    }
+    _rowLayer.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      Offset.zero & size,
+      _paintParts,
+      oldLayer: _rowLayer.layer,
+    );
+  }
+
+  void _paintParts(PaintingContext context, Offset offset) {
+    final RenderBox? pinned = _pinned;
+    if (pinned == null) {
+      _beforeLayer.layer = null;
+      defaultPaint(context, offset);
+      return;
+    }
+    // What comes after the child that was moved lies past the edge of the row.
+    _beforeLayer.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      Rect.fromLTWH(0, 0, _pinnedLeft, size.height),
+      _paintBefore,
+      oldLayer: _beforeLayer.layer,
+    );
+    context.paintChild(pinned, offset + (pinned.parentData! as KkFlexParentData).offset);
+  }
+
+  /// Paints the parts that come before the child that was moved.
+  void _paintBefore(PaintingContext context, Offset offset) {
+    for (RenderBox? child = firstChild; child != null && child != _pinned; child = childAfter(child)) {
+      context.paintChild(child, offset + (child.parentData! as KkFlexParentData).offset);
+    }
+  }
+
+  @override
+  Rect? describeApproximatePaintClip(RenderObject child) => _overflows ? _clipFor(child) : null;
+
+  @override
+  void dispose() {
+    _rowLayer.layer = null;
+    _beforeLayer.layer = null;
+    super.dispose();
   }
 }
 
