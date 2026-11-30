@@ -161,6 +161,32 @@ void main() {
       expect(tester.getSize(find.byType(KkPanel)).width, 354);
     });
 
+    testWidgets('free width, fixed height: a body sized by its height gives the panel its width', (
+      WidgetTester tester,
+    ) async {
+      await pumpKk(
+        tester,
+        const KkRow(
+          cross: KkCrossAlign.start,
+          children: <Widget>[
+            KkBox(
+              height: 214,
+              child: KkPanel(
+                code: 'CAM-01',
+                cjk: '映像',
+                flush: true,
+                child: AspectRatio(aspectRatio: 2, child: KkBox(key: _body)),
+              ),
+            ),
+          ],
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      // 214 - 2 borders - 32 head, and twice as wide.
+      expect(tester.getSize(find.byKey(_body)), const Size(360, 180));
+      expect(tester.getSize(find.byType(KkPanel)), const Size(362, 214));
+    });
+
     testWidgets('a long title is clipped, not overflowed', (WidgetTester tester) async {
       await pumpKk(
         tester,
