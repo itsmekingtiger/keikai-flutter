@@ -583,6 +583,58 @@ void main() {
       semantics.dispose();
     });
 
+    testChecked('the slider announces where the divider is, not the share it was asked for', (
+      WidgetTester tester,
+    ) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      SemanticsNode node() => tester.getSemantics(find.bySemanticsLabel('Split'));
+      // A fifth of the 150px to share would be 30px; the first pane keeps its
+      // 48, which is 32 percent.
+      await _pump(tester, KkSplit(initialRatio: 0.2, first: box('a'), second: box('b')), size: const Size(158, 100));
+      expect(rectOf(tester, 'a').width, 48);
+      expect(node().value, '32%');
+      // Five percent more is 7.5px more, on a whole pixel; less cannot be had.
+      expect(node().increasedValue, '37%');
+      expect(node().decreasedValue, '32%');
+      // A step that cannot move the divider changes nothing.
+      tester.semantics.decrease(find.semantics.byLabel('Split'));
+      await tester.pump();
+      expect(rectOf(tester, 'a').width, 48);
+      expect(node().value, '32%');
+      // One that can moves it at once, from where it is.
+      tester.semantics.increase(find.semantics.byLabel('Split'));
+      await tester.pump();
+      expect(rectOf(tester, 'a').width, 56);
+      expect(node().value, '37%');
+      // Back from there by 7.5px is 49 on a whole pixel, a third of the space.
+      expect(node().decreasedValue, '33%');
+      semantics.dispose();
+    });
+
+    testChecked('the slider follows the divider when only the space changes', (WidgetTester tester) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      SemanticsNode node() => tester.getSemantics(find.bySemanticsLabel('Split'));
+      // The same widget every time: nothing rebuilds the split, it is only
+      // laid out again.
+      final KkSplit split = KkSplit(initialRatio: 1, first: box('a'), second: box('b'));
+      await _pump(tester, split);
+      // The second pane keeps 48 of the 392: the first has 88 percent.
+      expect(rectOf(tester, 'a').width, 344);
+      expect(node().value, '88%');
+      expect(node().increasedValue, '88%');
+      expect(node().decreasedValue, '83%');
+      await _pump(tester, split, size: const Size(208, 200));
+      expect(rectOf(tester, 'a').width, 152);
+      expect(node().value, '76%');
+      expect(node().increasedValue, '76%');
+      expect(node().decreasedValue, '71%');
+      // Nothing to share out: the share that was asked for.
+      await _pump(tester, split, size: const Size(8, 200));
+      expect(tester.takeException(), isNull);
+      expect(node().value, '100%');
+      semantics.dispose();
+    });
+
     testChecked('the focused handle is announced as focused', (WidgetTester tester) async {
       final SemanticsHandle semantics = tester.ensureSemantics();
       final FocusNode node = FocusNode();
