@@ -340,6 +340,54 @@ void main() {
       expect(kkFade(a, 0).a, 0);
     });
 
+    test('kkMix mixes translucent colours premultiplied, as color-mix(in srgb) does', () {
+      // The worked example of CSS Color 5: color-mix(in srgb, rgb(100% 0% 0% / 0.7) 25%, rgb(0% 100% 0% / 0.2))
+      // is color(srgb 0.53846 0.46154 0 / 0.325).
+      const Color red = Color.from(alpha: 0.7, red: 1, green: 0, blue: 0);
+      const Color green = Color.from(alpha: 0.2, red: 0, green: 1, blue: 0);
+      final Color mixed = kkMix(red, 0.25, green);
+      expect(mixed.a, closeTo(0.325, 1e-9));
+      expect(mixed.r, closeTo(0.53846, 1e-5));
+      expect(mixed.g, closeTo(0.46154, 1e-5));
+      expect(mixed.b, 0);
+
+      // Mixing with transparent only fades a colour. It does not pull it toward black.
+      const Color signal = Color(0xFFFF7A1A);
+      const Color clear = Color(0x00000000);
+      expect(kkMix(signal, 0.55, clear), kkFade(signal, 0.55));
+      final Color reversed = kkMix(clear, 0.45, signal);
+      expect(reversed.a, closeTo(0.55, 1e-9));
+      expect(reversed.withValues(alpha: 1), signal);
+      // A colour that is hardly there hardly counts.
+      final Color faint = kkMix(const Color(0x01000000), 0.5, signal);
+      expect(faint.a, closeTo((1 + 1 / 255) / 2, 1e-9));
+      expect(faint.r, closeTo(255 / 256, 1e-9));
+
+      // The ends are the colours themselves, whatever their alpha, and the amount stops there.
+      expect(kkMix(red, 0, green), green);
+      expect(kkMix(red, 1, green), red);
+      expect(kkMix(red, -0.5, green), green);
+      expect(kkMix(red, 1.5, green), red);
+      expect(kkMix(red, double.nan, green).a, inInclusiveRange(0.2, 0.7));
+      expect(kkMix(clear, 1, signal), clear);
+      expect(kkMix(signal, 0, clear), clear);
+      // Nothing mixed with nothing is nothing.
+      expect(kkMix(clear, 0.5, const Color(0x00FFFFFF)).a, 0);
+    });
+
+    test('kkMix of opaque colours is the plain mix of each channel', () {
+      const KkColors c = KkColors.standby;
+      // color-mix(in srgb, #ff7a1a 8%, #050506) is rgb(25 14.36 7.6).
+      expect(kkMix(c.signal, 0.08, c.bg000).toARGB32(), 0xFF190E08);
+      for (final (Color a, Color b) in <(Color, Color)>[(c.signal, c.bg000), (c.ink, c.signal), (c.nominal, c.bg100)]) {
+        for (final double amount in <double>[0, 0.08, 0.22, 0.26, 0.3, 0.42, 0.55, 0.62, 0.68, 1]) {
+          final Color mixed = kkMix(a, amount, b);
+          expect(mixed, Color.lerp(b, a, amount), reason: '$a $amount $b');
+          expect(mixed.a, 1);
+        }
+      }
+    });
+
     test('copyWith replaces exactly the named colour', () {
       const KkColors c = KkColors.standby;
       const Color x = Color(0xFF123456);
