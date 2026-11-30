@@ -146,8 +146,8 @@ List<({int start, List<int> values})> _lit(List<int> line) {
   return runs;
 }
 
-/// Logs when its state is made and thrown away, and notes the stagger index
-/// it is built with.
+/// Logs when its state is made, taken out of the tree, put back into it and
+/// thrown away, and notes the stagger index it is built with.
 class _Probe extends StatefulWidget {
   const _Probe({super.key, required this.id, required this.log, this.seen});
 
@@ -164,6 +164,18 @@ class _ProbeState extends State<_Probe> {
   void initState() {
     super.initState();
     widget.log.add('init ${widget.id}');
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    widget.log.add('activate ${widget.id}');
+  }
+
+  @override
+  void deactivate() {
+    widget.log.add('deactivate ${widget.id}');
+    super.deactivate();
   }
 
   @override
@@ -389,6 +401,67 @@ void main() {
           expect(tracks[c].left, tracks[c].left.roundToDouble(), reason: 'track $c at width $width');
         }
         expect(r.size.width, width);
+      }
+    });
+
+    testChecked('an edge that falls exactly between two pixels goes to the later one', (WidgetTester tester) async {
+      // 12 columns of (850 − 11×8) / 12 = 63.5px, one every 71.5px: every other one would start on a half, and
+      // every other one would end on a half.
+      RenderKkGrid r = await _pump(tester, 850, KkGrid(children: _ruler(12)));
+      List<({int column, int span, double left, double right})> tracks = _expectTiled(r, 850);
+      expect(tracks.map((({int column, int span, double left, double right}) t) => t.left), <double>[
+        0,
+        72,
+        143,
+        215,
+        286,
+        358,
+        429,
+        501,
+        572,
+        644,
+        715,
+        787,
+      ]);
+      expect(tracks.map((({int column, int span, double left, double right}) t) => t.right), <double>[
+        64,
+        135,
+        207,
+        278,
+        350,
+        421,
+        493,
+        564,
+        636,
+        707,
+        779,
+        850,
+      ]);
+      // 4 columns of (430 − 3×8) / 4 = 101.5px, one every 109.5px.
+      r = await _pump(tester, 430, KkGrid(children: _ruler(4)));
+      tracks = _expectTiled(r, 430);
+      expect(tracks.map((({int column, int span, double left, double right}) t) => t.left), <double>[0, 110, 219, 329]);
+      expect(tracks.map((({int column, int span, double left, double right}) t) => t.right), <double>[
+        102,
+        211,
+        321,
+        430,
+      ]);
+      // Counted in device pixels it is the same: at a ratio of 1.5, 12 columns of (844 − 88) × 1.5 / 12 = 94.5
+      // device pixels, one every 106.5.
+      r = await _pumpAt(tester, 1.5, 844, KkGrid(children: _ruler(12)));
+      tracks = _expectTiled(r, 844, tolerance: 1e-9);
+      for (int c = 0; c < 12; c++) {
+        expect(
+          tracks[c].left * 1.5,
+          closeTo(<double>[0, 107, 213, 320, 426, 533, 639, 746, 852, 959, 1065, 1172][c], 1e-9),
+          reason: 'track $c',
+        );
+        expect(
+          tracks[c].right * 1.5,
+          closeTo(<double>[95, 201, 308, 414, 521, 627, 734, 840, 947, 1053, 1160, 1266][c], 1e-9),
+          reason: 'track $c',
+        );
       }
     });
 
@@ -664,6 +737,12 @@ void main() {
               expect(left, closeTo(c * (share + 8) * ratio, 0.5 + 1e-9), reason: which);
               expect(right - left, closeTo(share * ratio, 1 + 1e-9), reason: which);
             }
+            // At these ratios 48px and 8px are whole numbers of device pixels: the rows are where they always were.
+            for (final ({int row, double top, double bottom}) cell in _placedRows(r)) {
+              final String which = 'row ${cell.row} at width $width and ratio $ratio';
+              expect(cell.top, cell.row * 56, reason: which);
+              expect(cell.bottom, cell.row * 56 + 48, reason: which);
+            }
           }
         }
       },
@@ -834,7 +913,7 @@ void main() {
         565,
         707,
       ]);
-      for (final double ratio in <double>[0, -2, double.infinity, double.nan]) {
+      for (final double ratio in <double>[0, -1.75, double.infinity, double.nan]) {
         r.devicePixelRatio = ratio;
         await tester.pump();
         expect(tester.takeException(), isNull, reason: 'ratio $ratio');
@@ -1017,7 +1096,7 @@ void main() {
         await _pump(tester, 840, grid(<String>['c', 'b', 'a']));
         expect(log, <String>['init c'], reason: 'stagger $stagger');
         await _pump(tester, 840, grid(<String>['c', 'a']));
-        expect(log, <String>['init c', 'dispose b'], reason: 'stagger $stagger');
+        expect(log, <String>['init c', 'deactivate b', 'dispose b'], reason: 'stagger $stagger');
         expect(tester.state(byId('a')), same(a));
         expect(seen['a'], stagger ? 1 : 0);
 
@@ -1042,7 +1121,7 @@ void main() {
       await _pump(tester, 840, grid(<String>['b', 'cell 2', 'a', 'cell 1']));
       expect(log, isEmpty);
       await _pump(tester, 840, grid(<String>['a', 'cell 1']));
-      expect(log, unorderedEquals(<String>['dispose b', 'dispose cell 2']));
+      expect(log, unorderedEquals(<String>['deactivate b', 'dispose b', 'deactivate cell 2', 'dispose cell 2']));
     });
 
     testChecked('children with global keys keep their state, and no key is used twice', (WidgetTester tester) async {
@@ -1057,10 +1136,19 @@ void main() {
       expect(tester.takeException(), isNull);
       final State<StatefulWidget> a = keys['a']!.currentState!;
       log.clear();
+      // A global key keeps the state of a child whatever happens to the scope around it: the framework takes the
+      // child out of the scope it was in and puts it into another. With a scope that moves with its child nothing
+      // is taken out at all, and that is what the log shows.
       await _pump(tester, 840, grid(<String>['c', 'a', 'b']));
       expect(tester.takeException(), isNull);
       expect(log, isEmpty);
       expect(keys['a']!.currentState, same(a));
+      // The first one goes: the two behind it move up as they are.
+      await _pump(tester, 840, grid(<String>['a', 'b']));
+      expect(tester.takeException(), isNull);
+      expect(log, <String>['deactivate c', 'dispose c']);
+      expect(keys['a']!.currentState, same(a));
+      expect(keys['c']!.currentState, isNull);
     });
   });
 
