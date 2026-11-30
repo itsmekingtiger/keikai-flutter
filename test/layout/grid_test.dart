@@ -86,6 +86,39 @@ Future<List<int>> _redRow(WidgetTester tester, String id, int y) async {
   return <int>[for (int x = 0; x < width; x++) bytes.getUint8((y * width + x) * 4)];
 }
 
+/// Logs when its state is made and thrown away, and notes the stagger index
+/// it is built with.
+class _Probe extends StatefulWidget {
+  const _Probe({super.key, required this.id, required this.log, this.seen});
+
+  final String id;
+  final List<String> log;
+  final Map<String, int>? seen;
+
+  @override
+  State<_Probe> createState() => _ProbeState();
+}
+
+class _ProbeState extends State<_Probe> {
+  @override
+  void initState() {
+    super.initState();
+    widget.log.add('init ${widget.id}');
+  }
+
+  @override
+  void dispose() {
+    widget.log.add('dispose ${widget.id}');
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    widget.seen?[widget.id] = KkStagger.of(context);
+    return const SizedBox.shrink();
+  }
+}
+
 void main() {
   group('columns', () {
     testChecked('4 / 8 / 12 / 16 / 24 by the width of the grid itself', (WidgetTester tester) async {
@@ -501,6 +534,80 @@ void main() {
       expect(find.byKey(const ValueKey<String>('cell')), findsOneWidget);
       expect(rectOf(tester, 'a').height, 104);
       expect(rectOf(tester, 'a').width, closeTo((840 - 88) / 12 * 6 + 5 * 8, 1e-6));
+    });
+
+    testChecked('a keyed child that is not a KkCell keeps its state when the children change', (
+      WidgetTester tester,
+    ) async {
+      for (final bool stagger in <bool>[true, false]) {
+        final List<String> log = <String>[];
+        final Map<String, int> seen = <String, int>{};
+        KkGrid grid(List<String> ids) => KkGrid(
+          stagger: stagger,
+          children: <Widget>[
+            for (final String id in ids) _Probe(key: ValueKey<String>(id), id: id, log: log, seen: seen),
+          ],
+        );
+        await _pump(tester, 840, grid(<String>['a', 'b']));
+        expect(log, <String>['init a', 'init b'], reason: 'stagger $stagger');
+        // The key is that of the child alone: it finds one widget.
+        final State<StatefulWidget> a = tester.state(byId('a'));
+        log.clear();
+
+        // Swapped: nothing is made or thrown away, and each child is told its new place.
+        await _pump(tester, 840, grid(<String>['b', 'a']));
+        expect(log, isEmpty, reason: 'stagger $stagger');
+        expect(tester.state(byId('a')), same(a));
+        expect(seen, stagger ? <String, int>{'b': 0, 'a': 1} : <String, int>{'b': 0, 'a': 0});
+
+        // One more in front, then one taken out of the middle.
+        await _pump(tester, 840, grid(<String>['c', 'b', 'a']));
+        expect(log, <String>['init c'], reason: 'stagger $stagger');
+        await _pump(tester, 840, grid(<String>['c', 'a']));
+        expect(log, <String>['init c', 'dispose b'], reason: 'stagger $stagger');
+        expect(tester.state(byId('a')), same(a));
+        expect(seen['a'], stagger ? 1 : 0);
+
+        await _pump(tester, 840, const KkGrid(children: <Widget>[]));
+      }
+    });
+
+    testChecked('keyed cells and other keyed children move together, each with its state', (WidgetTester tester) async {
+      final List<String> log = <String>[];
+      Widget child(String id) => id.startsWith('cell')
+          ? KkCell(
+              key: ValueKey<String>(id),
+              span: 2,
+              rows: 1,
+              child: _Probe(id: id, log: log),
+            )
+          : _Probe(key: ValueKey<String>(id), id: id, log: log);
+      KkGrid grid(List<String> ids) => KkGrid(children: <Widget>[for (final String id in ids) child(id)]);
+      await _pump(tester, 840, grid(<String>['cell 1', 'a', 'cell 2', 'b']));
+      expect(log, hasLength(4));
+      log.clear();
+      await _pump(tester, 840, grid(<String>['b', 'cell 2', 'a', 'cell 1']));
+      expect(log, isEmpty);
+      await _pump(tester, 840, grid(<String>['a', 'cell 1']));
+      expect(log, unorderedEquals(<String>['dispose b', 'dispose cell 2']));
+    });
+
+    testChecked('children with global keys keep their state, and no key is used twice', (WidgetTester tester) async {
+      final List<String> log = <String>[];
+      final Map<String, GlobalKey> keys = <String, GlobalKey>{
+        for (final String id in <String>['a', 'b', 'c']) id: GlobalKey(debugLabel: id),
+      };
+      KkGrid grid(List<String> ids) => KkGrid(
+        children: <Widget>[for (final String id in ids) _Probe(key: keys[id], id: id, log: log)],
+      );
+      await _pump(tester, 840, grid(<String>['a', 'b', 'c']));
+      expect(tester.takeException(), isNull);
+      final State<StatefulWidget> a = keys['a']!.currentState!;
+      log.clear();
+      await _pump(tester, 840, grid(<String>['c', 'a', 'b']));
+      expect(tester.takeException(), isNull);
+      expect(log, isEmpty);
+      expect(keys['a']!.currentState, same(a));
     });
   });
 

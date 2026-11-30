@@ -98,8 +98,23 @@ class KkGrid extends StatelessWidget {
         child: KkStagger(index: index, child: child.child),
       );
     }
-    return KkStagger(index: index, child: child);
+    // Any other child sits inside its stagger scope, where the grid cannot
+    // see its key. The scope carries a key made from it, or the scopes would
+    // be matched by position and a keyed child that moved would be thrown away
+    // and built again.
+    final Key? key = child.key;
+    return KkStagger(key: key == null ? null : _StaggerKey(key), index: index, child: child);
   }
+}
+
+/// The key of the stagger scope around a keyed child of [KkGrid] that is not a
+/// [KkCell].
+///
+/// It is made from the child's key and is not that key a second time: the
+/// child's own key still finds the child alone, and a global key is used only
+/// once.
+class _StaggerKey extends ValueKey<Key> {
+  const _StaggerKey(super.value);
 }
 
 /// Places a child of [KkGrid]: [span] columns wide (never more than the grid
