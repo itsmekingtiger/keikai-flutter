@@ -410,6 +410,79 @@ void main() {
     expect(taps, <String>['EVENT 2', 'EVENT 1']);
   });
 
+  testWidgets('a line keeps the keyboard focus when lines arrive and the oldest go', (WidgetTester tester) async {
+    final List<String> taps = <String>[];
+    List<KkLogEntry> entries = <KkLogEntry>[for (int i = 5; i >= 1; i--) _entry(i)];
+    bool newestFirst = true;
+    late StateSetter rebuild;
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkBox(
+            width: 600,
+            child: KkDataLog(
+              // A log of its own for each order.
+              key: ValueKey<bool>(newestFirst),
+              entries: entries,
+              newestFirst: newestFirst,
+              onEntryTap: (KkLogEntry e) => taps.add(e.message),
+            ),
+          );
+        },
+      ),
+    );
+    // The row that shows the focus ring, by its message.
+    List<String> ringed() => <String>[
+      for (final Element ring in find.byType(KkFocusRing).evaluate())
+        if ((ring.widget as KkFocusRing).visible)
+          tester
+              .widget<Text>(find.descendant(of: find.byWidget(ring.widget), matching: find.textContaining('EVENT')))
+              .data!,
+    ];
+
+    // Newest first: the second line has the focus when a line goes in above it.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(taps, <String>['EVENT 4']);
+    expect(ringed(), <String>['EVENT 4']);
+    final FocusNode? focused = FocusManager.instance.primaryFocus;
+    rebuild(() => entries = <KkLogEntry>[_entry(6), ...entries]);
+    await tester.pump();
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus, same(focused));
+    expect(ringed(), <String>['EVENT 4']);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(taps, <String>['EVENT 4', 'EVENT 4']);
+    // Tab goes on from that line.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(ringed(), <String>['EVENT 3']);
+
+    // Oldest first, with a limit: the third line has the focus when the first goes and a new one comes.
+    taps.clear();
+    rebuild(() {
+      newestFirst = false;
+      entries = <KkLogEntry>[for (int i = 1; i <= 5; i++) _entry(i)];
+    });
+    await tester.pump();
+    for (int i = 0; i < 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    }
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(taps, <String>['EVENT 3']);
+    rebuild(() => entries = <KkLogEntry>[...entries.skip(1), _entry(6)]);
+    await tester.pump();
+    await tester.pump();
+    expect(ringed(), <String>['EVENT 3']);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(taps, <String>['EVENT 3', 'EVENT 3']);
+  });
+
   testWidgets('columns can be hidden, renamed and resized', (WidgetTester tester) async {
     await pumpKk(
       tester,
