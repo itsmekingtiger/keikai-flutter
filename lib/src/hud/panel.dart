@@ -141,7 +141,11 @@ class KkPanel extends StatefulWidget {
   /// Horizontal compression of the CJK title; 1.0 turns it off.
   final double squeeze;
 
-  /// Read by screen readers instead of the title.
+  /// Read by screen readers instead of the code and the title.
+  ///
+  /// The head band is the heading of the panel: it says this, or [code],
+  /// [cjk] and [en] as one name. [meta], [trailing] and the body are read
+  /// after it, each for itself.
   final String? semanticLabel;
 
   /// The body.
@@ -255,10 +259,10 @@ class _KkPanelState extends State<KkPanel> {
       child: KkFillColumn(leading: <Widget>[head], body: body),
     );
     if (widget.boot) panel = KkBoot(child: panel);
-    final String label =
-        widget.semanticLabel ??
-        <String>[?widget.code, ?widget.cjk, ?widget.en].join(' ');
-    return Semantics(container: true, label: label.isEmpty ? null : label, child: panel);
+    // The panel says nothing itself. It keeps its parts together, each in a
+    // node of its own: the head names it, and nothing of the body is merged
+    // into that name.
+    return Semantics(container: true, explicitChildNodes: true, child: panel);
   }
 
   Widget _head(KeikaiThemeData theme, Color frame, {required bool quiet, required bool critical}) {
@@ -271,7 +275,13 @@ class _KkPanelState extends State<KkPanel> {
     final String? en = widget.en;
     final String? meta = widget.meta;
     final bool hasMeta = meta != null || widget.trailing.isNotEmpty;
-    return KkBox(
+    // The band is the heading of the panel and says its code and title once,
+    // as one name, whatever room the title has. Meta, the widgets after it and
+    // the toggle are nodes of their own under it. A panel with no name has no
+    // heading.
+    final String name = widget.semanticLabel ?? <String>[?code, ?cjk, ?en].join(' ');
+    final bool named = name.isNotEmpty;
+    final Widget band = KkBox(
       height: m.space8,
       fill: quiet ? c.bg200 : frame,
       edges: quiet ? KkEdges(bottom: KkSide(c.line, width: m.stroke1)) : null,
@@ -282,19 +292,22 @@ class _KkPanelState extends State<KkPanel> {
         clip: Clip.hardEdge,
         children: <Widget>[
           if (code != null)
-            KkSurface(
-              shape: KkShape.slant(m.chamferLg),
-              fill: quiet ? frame : c.bg000,
-              edgeWidth: 0,
-              child: KkBox(
-                padding: EdgeInsets.only(left: m.space3, right: m.space2 + m.chamferLg),
-                alignment: Alignment.center,
-                child: KkText.num(
-                  code,
-                  size: 11,
-                  weight: FontWeight.w600,
-                  spacing: 0.06,
-                  color: quiet ? c.onFill : frame,
+            ExcludeSemantics(
+              excluding: named,
+              child: KkSurface(
+                shape: KkShape.slant(m.chamferLg),
+                fill: quiet ? frame : c.bg000,
+                edgeWidth: 0,
+                child: KkBox(
+                  padding: EdgeInsets.only(left: m.space3, right: m.space2 + m.chamferLg),
+                  alignment: Alignment.center,
+                  child: KkText.num(
+                    code,
+                    size: 11,
+                    weight: FontWeight.w600,
+                    spacing: 0.06,
+                    color: quiet ? c.onFill : frame,
+                  ),
                 ),
               ),
             ),
@@ -303,8 +316,8 @@ class _KkPanelState extends State<KkPanel> {
               padding: EdgeInsets.only(left: m.space2, right: m.space3),
               alignment: Alignment.centerLeft,
               clip: true,
-              child: Semantics(
-                header: true,
+              child: ExcludeSemantics(
+                excluding: named,
                 child: KkRow(
                   shrinkWrap: true,
                   cross: KkCrossAlign.baseline,
@@ -352,6 +365,13 @@ class _KkPanelState extends State<KkPanel> {
             ),
         ],
       ),
+    );
+    return Semantics(
+      container: named,
+      explicitChildNodes: named,
+      header: named ? true : null,
+      label: named ? name : null,
+      child: band,
     );
   }
 }

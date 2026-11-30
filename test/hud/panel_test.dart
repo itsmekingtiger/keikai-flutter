@@ -220,7 +220,7 @@ void main() {
               child: _content(),
             ),
           );
-          // Code, meta, toggle and hazard keep their widths: 78 + 99 + 32 (+ 48) in 166.
+          // Code, meta, toggle and hazard keep their widths: 78 + 79 + 32 (+ 48) in 166.
           expect(tester.getRect(find.bySemanticsLabel('Collapse panel')).right, greaterThan(168));
           // The same frame and glow around a head with room to spare.
           final List<Color> bare = await beside(
@@ -712,6 +712,124 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await tester.pump();
       expect(calls, <bool>[true, false]);
+    });
+  });
+
+  group('KkPanel semantics', () {
+    /// What a screen reader says, node by node, in reading order.
+    List<String> read(WidgetTester tester) => <String>[
+      for (final SemanticsNode node in tester.semantics.simulatedAccessibilityTraversal())
+        if (node.label.isNotEmpty) node.label,
+    ];
+
+    /// The labels of the nodes that are announced as headings.
+    List<String> headings(WidgetTester tester) => <String>[
+      for (final SemanticsNode node in tester.semantics.simulatedAccessibilityTraversal())
+        if (node.flagsCollection.isHeader) node.label,
+    ];
+
+    testWidgets('the title is one heading, read once; meta, toggle and body follow it', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        const KkBox(
+          width: 400,
+          child: KkPanel(
+            code: 'SEC-04',
+            cjk: '電源系統',
+            en: 'power',
+            meta: '14:02:31Z',
+            spine: '第三',
+            collapsible: true,
+            child: KkColumn(shrinkWrap: true, children: <Widget>[KkText('보조 펌프 B 대기 중.'), KkText('수동 기동 가능.')]),
+          ),
+        ),
+      );
+      expect(read(tester), <String>[
+        'SEC-04 電源系統 power',
+        '14:02:31Z',
+        'Collapse panel',
+        '第三',
+        '보조 펌프 B 대기 중.',
+        '수동 기동 가능.',
+      ]);
+      expect(headings(tester), <String>['SEC-04 電源系統 power']);
+      // The panel itself says nothing: it only keeps its parts together.
+      expect(tester.getSemantics(find.byType(KkPanel)).label, isEmpty);
+      expect(tester.getSemantics(find.byType(KkPanel)).flagsCollection.isHeader, isFalse);
+    });
+
+    testWidgets('semanticLabel is read instead of the code and the title', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        const KkBox(
+          width: 400,
+          child: KkPanel(
+            code: 'SEC-04',
+            cjk: '電源系統',
+            en: 'power',
+            meta: '14:02:31Z',
+            semanticLabel: 'Power system, sector four',
+            child: KkText('보조 펌프 B 대기 중.'),
+          ),
+        ),
+      );
+      expect(read(tester), <String>['Power system, sector four', '14:02:31Z', '보조 펌프 B 대기 중.']);
+      expect(headings(tester), <String>['Power system, sector four']);
+    });
+
+    testWidgets('a panel without a title has no heading', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        const KkBox(
+          width: 400,
+          child: KkPanel(meta: 'CH.12', child: KkText('본문')),
+        ),
+      );
+      expect(read(tester), <String>['CH.12', '본문']);
+      expect(headings(tester), isEmpty);
+    });
+
+    testWidgets('a head with no room for its title still names the panel', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        const KkBox(
+          width: 168,
+          child: KkPanel(
+            code: 'SEC-04',
+            cjk: '冷却',
+            en: 'coolant',
+            meta: '14:02:31Z',
+            collapsible: true,
+            child: KkText('본문'),
+          ),
+        ),
+      );
+      // Code, meta and toggle take the whole band and more: 78 + 79 + 32 in 166.
+      final Finder titleBox = find.ancestor(of: find.text('冷却'), matching: find.byType(KkBox)).first;
+      expect(tester.getSize(titleBox).width, 0);
+      expect(headings(tester), <String>['SEC-04 冷却 coolant']);
+    });
+
+    testWidgets('widgets in the head and in the body keep their own nodes', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 480,
+          child: KkPanel(
+            code: 'SEC-04',
+            cjk: '電源系統',
+            trailing: <Widget>[
+              const KkStatusTag('live'),
+              KkIconButton(icon: KkIcons.close, semanticLabel: 'Close', onPressed: () {}),
+            ],
+            child: KkButton(label: 'start', onPressed: () {}),
+          ),
+        ),
+      );
+      expect(read(tester), <String>['SEC-04 電源系統', 'LIVE', 'Close', 'START']);
+      expect(tester.getSemantics(find.bySemanticsLabel('Close')), isSemantics(isButton: true, hasTapAction: true));
+      expect(tester.getSemantics(find.bySemanticsLabel('START')), isSemantics(isButton: true, hasTapAction: true));
+      expect(headings(tester), <String>['SEC-04 電源系統']);
     });
   });
 
