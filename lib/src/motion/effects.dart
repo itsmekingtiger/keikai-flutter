@@ -52,12 +52,17 @@ class KkHazard extends StatelessWidget {
     final double p = pitch ?? theme.metrics.pitchHazard;
     Widget paint(ValueListenable<Duration>? time) => CustomPaint(
       size: Size(width ?? p * 4, height ?? p * 2),
+      // The loop clock already runs at the theme's time scale.
       painter: _HazardPainter(a: a, b: b, pitch: p, time: time, period: KkMotion.hazard),
     );
     final Widget child = running
         ? KkLoop(builder: (BuildContext context, ValueListenable<Duration> time) => paint(time))
         : paint(null);
-    return SizedBox(width: width, height: height, child: ExcludeSemantics(child: child));
+    return SizedBox(
+      width: width,
+      height: height,
+      child: ExcludeSemantics(child: child),
+    );
   }
 }
 
@@ -121,8 +126,7 @@ class KkMarquee extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final KeikaiThemeData theme = KeikaiTheme.of(context);
-    final TextStyle s =
-        style ?? theme.type.mono(13, weight: FontWeight.w600, spacingEm: 0.08, color: theme.colors.ink);
+    final TextStyle s = style ?? theme.type.mono(13, weight: FontWeight.w600, spacingEm: 0.08, color: theme.colors.ink);
     return Semantics(
       label: text,
       child: ExcludeSemantics(
@@ -133,6 +137,7 @@ class KkMarquee extends StatelessWidget {
               text: text,
               style: s,
               time: time,
+              // The loop clock already runs at the theme's time scale.
               period: period,
               reverse: reverse,
               gap: gap,
@@ -196,13 +201,7 @@ class _MarqueePainter extends CustomPainter {
 ///
 /// The language keeps these for large display panels and for "no signal".
 class KkCrt extends StatelessWidget {
-  const KkCrt({
-    super.key,
-    this.scanlines = true,
-    this.sweep = false,
-    this.noise = false,
-    required this.child,
-  });
+  const KkCrt({super.key, this.scanlines = true, this.sweep = false, this.noise = false, required this.child});
 
   final bool scanlines;
   final bool sweep;
@@ -237,12 +236,7 @@ class _CrtPainter extends CustomPainter {
   final ValueListenable<Duration>? time;
 
   static ui.Image? _noiseTile;
-  static const List<Offset> _noiseOffsets = <Offset>[
-    Offset.zero,
-    Offset(-37, 21),
-    Offset(19, -43),
-    Offset(-11, 33),
-  ];
+  static const List<Offset> _noiseOffsets = <Offset>[Offset.zero, Offset(-37, 21), Offset(19, -43), Offset(-11, 33)];
 
   static ui.Image _tile() {
     final ui.Image? cached = _noiseTile;
@@ -360,8 +354,7 @@ class _KkGlitchBox extends SingleChildRenderObjectWidget {
   final Color? flashColor;
 
   @override
-  RenderKkGlitch createRenderObject(BuildContext context) =>
-      RenderKkGlitch(progress: progress, flashColor: flashColor);
+  RenderKkGlitch createRenderObject(BuildContext context) => RenderKkGlitch(progress: progress, flashColor: flashColor);
 
   @override
   void updateRenderObject(BuildContext context, RenderKkGlitch renderObject) {
