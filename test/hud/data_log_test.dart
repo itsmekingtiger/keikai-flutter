@@ -20,6 +20,26 @@ Color? _rowFill(WidgetTester tester, String message) {
   return boxes.firstWhere((KkBox b) => b.decoration != null).decoration!.fill;
 }
 
+/// How much of the row that shows [message] its wipe lets through, 0 to 1.
+double _shown(WidgetTester tester, String message) {
+  final RenderClipRect clip = tester.renderObject<RenderClipRect>(
+    find.ancestor(of: find.text(message), matching: find.byType(ClipRect)).first,
+  );
+  if (clip.clipBehavior == Clip.none) return 1;
+  return clip.clipper!.getClip(clip.size).width / clip.size.width;
+}
+
+/// The messages of the rows that are built (`EVENT n` and `HEARTBEAT`), from the top.
+List<String> _messages(WidgetTester tester) {
+  final List<Element> texts = find
+      .byWidgetPredicate((Widget w) => w is Text && (w.data == 'HEARTBEAT' || (w.data ?? '').startsWith('EVENT ')))
+      .evaluate()
+      .toList();
+  double top(Element e) => (e.renderObject! as RenderBox).localToGlobal(Offset.zero).dy;
+  texts.sort((Element a, Element b) => top(a).compareTo(top(b)));
+  return <String>[for (final Element e in texts) (e.widget as Text).data!];
+}
+
 void main() {
   setUpAll(loadKkFonts);
 
@@ -28,7 +48,13 @@ void main() {
       tester,
       KkBox(
         width: 600,
-        child: KkDataLog(entries: <KkLogEntry>[_entry(1), _entry(2, level: KkLevel.caution), _entry(3)]),
+        child: KkDataLog(
+          entries: <KkLogEntry>[
+            _entry(1),
+            _entry(2, level: KkLevel.caution),
+            _entry(3),
+          ],
+        ),
       ),
     );
     final Rect log = tester.getRect(find.byType(KkDataLog));
@@ -51,7 +77,12 @@ void main() {
       tester,
       KkBox(
         width: 600,
-        child: KkDataLog(entries: <KkLogEntry>[_entry(1), _entry(2, level: KkLevel.critical)]),
+        child: KkDataLog(
+          entries: <KkLogEntry>[
+            _entry(1),
+            _entry(2, level: KkLevel.critical),
+          ],
+        ),
       ),
     );
     const KkColors c = KkColors.standby;
@@ -67,7 +98,12 @@ void main() {
       tester,
       KkBox(
         width: 600,
-        child: KkDataLog(entries: <KkLogEntry>[_entry(1), _entry(2, level: KkLevel.critical)]),
+        child: KkDataLog(
+          entries: <KkLogEntry>[
+            _entry(1),
+            _entry(2, level: KkLevel.critical),
+          ],
+        ),
       ),
     );
     final TestGesture mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -162,11 +198,7 @@ void main() {
   testWidgets('fills a fixed height and scrolls inside it', (WidgetTester tester) async {
     await pumpKk(
       tester,
-      KkBox(
-        width: 500,
-        height: 130,
-        child: KkDataLog(entries: <KkLogEntry>[for (int i = 0; i < 30; i++) _entry(i)]),
-      ),
+      KkBox(width: 500, height: 130, child: KkDataLog(entries: <KkLogEntry>[for (int i = 0; i < 30; i++) _entry(i)])),
     );
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.byType(KkDataLog)), const Size(500, 130));
@@ -218,6 +250,146 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a line that moves to another place in the list keeps its wipe', (WidgetTester tester) async {
+    List<KkLogEntry> entries = <KkLogEntry>[_entry(1)];
+    late StateSetter rebuild;
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkBox(width: 600, child: KkDataLog(entries: entries, boot: false, newestFirst: true));
+        },
+      ),
+      motion: true,
+    );
+    rebuild(() => entries = <KkLogEntry>[_entry(2), ...entries]);
+    await tester.pump();
+    expect(_shown(tester, 'EVENT 2'), 0);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(_shown(tester, 'EVENT 2'), 1);
+
+    // The next line goes in above it: the row of EVENT 2 is now the second one, and carries on.
+    rebuild(() => entries = <KkLogEntry>[_entry(3), ...entries]);
+    await tester.pump();
+    expect(tester.getCenter(find.text('EVENT 2')).dy - tester.getCenter(find.text('EVENT 3')).dy, 26);
+    expect(_shown(tester, 'EVENT 3'), 0);
+    expect(_shown(tester, 'EVENT 2'), 1, reason: 'the line wiped in half a second ago');
+    expect(_rowFill(tester, 'EVENT 2'), KkColors.standby.signalDim);
+    // 0.6s after EVENT 2 arrived its ground is clearing; 1s after, it is clear, while EVENT 3 is on its way.
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_rowFill(tester, 'EVENT 2')!.a, inExclusiveRange(0, 1));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(_rowFill(tester, 'EVENT 2')!.a, 0);
+    expect(_shown(tester, 'EVENT 3'), 1);
+    expect(_rowFill(tester, 'EVENT 3'), KkColors.standby.signalDim);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('every line of a log that drops its oldest line settles, however fast lines arrive', (
+    WidgetTester tester,
+  ) async {
+    KkLogEntry line(int i) => KkLogEntry(id: i, time: '14:02:00Z', source: 'SEC-04', message: 'EVENT $i');
+    List<KkLogEntry> entries = <KkLogEntry>[for (int i = 1; i <= 5; i++) line(i)];
+    late StateSetter rebuild;
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkBox(width: 600, child: KkDataLog(entries: entries, boot: false));
+        },
+      ),
+      motion: true,
+    );
+    // A line every 0.3s, and the oldest one goes: every row moves up by one each time.
+    for (int i = 6; i <= 15; i++) {
+      rebuild(() => entries = <KkLogEntry>[...entries.skip(1), line(i)]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    expect(entries.map((KkLogEntry e) => e.message), <String>[for (int i = 11; i <= 15; i++) 'EVENT $i']);
+    // EVENT 11 came 1.5s ago and EVENT 12 1.2s ago: they have settled.
+    for (final String message in <String>['EVENT 11', 'EVENT 12']) {
+      expect(_shown(tester, message), 1, reason: message);
+      expect(_rowFill(tester, message)!.a, 0, reason: message);
+    }
+    // EVENT 13 (0.9s) and EVENT 14 (0.6s) are wiped in and clearing, EVENT 15 (0.3s) is 6/10 across.
+    for (final String message in <String>['EVENT 13', 'EVENT 14']) {
+      expect(_shown(tester, message), 1, reason: message);
+      expect(_rowFill(tester, message)!.a, inExclusiveRange(0, 1), reason: message);
+    }
+    expect(_shown(tester, 'EVENT 15'), closeTo(0.6, 1e-9));
+    expect(_rowFill(tester, 'EVENT 15'), KkColors.standby.signalDim);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a press that is down on a line when another line arrives still lands', (WidgetTester tester) async {
+    final List<String> taps = <String>[];
+    List<KkLogEntry> entries = <KkLogEntry>[_entry(2), _entry(1)];
+    late StateSetter rebuild;
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkBox(
+            width: 600,
+            child: KkDataLog(entries: entries, newestFirst: true, onEntryTap: (KkLogEntry e) => taps.add(e.message)),
+          );
+        },
+      ),
+    );
+    final TestGesture press = await tester.startGesture(tester.getCenter(find.text('EVENT 2')));
+    rebuild(() => entries = <KkLogEntry>[_entry(3), ...entries]);
+    await tester.pump();
+    await press.up();
+    await tester.pump();
+    expect(taps, <String>['EVENT 2']);
+  });
+
+  testWidgets('equal lines each have a row of their own, whatever comes and goes around them', (
+    WidgetTester tester,
+  ) async {
+    const KkLogEntry beat = KkLogEntry(time: '14:02:31Z', source: 'SEC-04', message: 'HEARTBEAT');
+    KkLogEntry line(int i) => KkLogEntry(id: i, time: '14:02:31Z', source: 'SEC-04', message: 'EVENT $i');
+    for (final bool newestFirst in <bool>[false, true]) {
+      List<KkLogEntry> entries = <KkLogEntry>[beat, line(1), beat, line(2)];
+      late StateSetter rebuild;
+      await pumpKk(
+        tester,
+        StatefulBuilder(
+          builder: (BuildContext context, StateSetter setState) {
+            rebuild = setState;
+            return KkBox(
+              width: 600,
+              child: KkDataLog(entries: entries, newestFirst: newestFirst),
+            );
+          },
+        ),
+      );
+      final List<List<KkLogEntry>> steps = <List<KkLogEntry>>[
+        // The oldest line goes and a new one comes, at either end of the list.
+        <KkLogEntry>[line(1), beat, line(2), line(3)],
+        <KkLogEntry>[line(4), line(1), beat, line(2)],
+        // Equal lines come, go and change places with the others.
+        <KkLogEntry>[beat, line(4), beat, line(1), beat],
+        <KkLogEntry>[line(1), beat, beat, line(4)],
+        <KkLogEntry>[beat],
+        <KkLogEntry>[beat, beat, beat],
+        <KkLogEntry>[line(5), beat, line(6)],
+      ];
+      for (final List<KkLogEntry> step in steps) {
+        rebuild(() => entries = step);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(_messages(tester), <String>[
+          for (final KkLogEntry e in step) e.message,
+        ], reason: 'newestFirst: $newestFirst');
+      }
+    }
+  });
+
   testWidgets('lines can be pressed, with the pointer and from the keyboard', (WidgetTester tester) async {
     final List<String> taps = <String>[];
     await pumpKk(
@@ -259,10 +431,7 @@ void main() {
     expect(tester.getTopLeft(find.text('NODE')).dx, 12 + 120 + 12);
     expect(tester.getSize(find.byType(KkDataLog)).height, 24 + 26);
 
-    await pumpKk(
-      tester,
-      KkBox(width: 600, child: KkDataLog(entries: <KkLogEntry>[_entry(1)], showHeader: false)),
-    );
+    await pumpKk(tester, KkBox(width: 600, child: KkDataLog(entries: <KkLogEntry>[_entry(1)], showHeader: false)));
     expect(find.text('TIME'), findsNothing);
     expect(tester.getSize(find.byType(KkDataLog)).height, 28);
   });
