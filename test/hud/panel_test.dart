@@ -331,6 +331,125 @@ void main() {
       }
     });
 
+    testWidgets('status tags in the head take the ink of the band', (WidgetTester tester) async {
+      const KkColors c = KkColors.standby;
+      // The text colour, the border and the fill of the tag that says [word].
+      ({Color ink, Color edge, Color? fill}) tag(String word) {
+        final KkBox box = tester.widget<KkBox>(find.ancestor(of: find.text(word), matching: find.byType(KkBox)).first);
+        return (
+          ink: tester.widget<Text>(find.text(word)).style!.color!,
+          edge: box.decoration!.edges.top.color,
+          fill: box.decoration!.fill,
+        );
+      }
+
+      Future<void> pump({KkPanelVariant variant = KkPanelVariant.standard, KkLevel? level, Color? frameColor}) {
+        return pumpKk(
+          tester,
+          KkBox(
+            width: 640,
+            child: KkPanel(
+              code: 'SEC-01',
+              cjk: '記録',
+              variant: variant,
+              level: level,
+              frameColor: frameColor,
+              trailing: <Widget>[
+                const KkStatusTag('live'),
+                const KkStatusTag('rec', variant: KkStatusTagVariant.solid),
+                const KkStatusTag.status(KkLevel.caution, showCjk: false),
+                const KkStatusTag('hold', level: KkLevel.nominal, variant: KkStatusTagVariant.solid),
+                KkStatusTag('own', color: c.series2),
+                KkStatusTag('mine', variant: KkStatusTagVariant.solid, onColor: c.ink),
+              ],
+              child: _content(),
+            ),
+          ),
+        );
+      }
+
+      // On the filled band the level colours would vanish or clash: an outline
+      // tag is written in the on-fill ink, a solid one is a ground plate with
+      // text in the frame colour.
+      for (final KkPanelVariant variant in <KkPanelVariant>[KkPanelVariant.standard, KkPanelVariant.active]) {
+        await pump(variant: variant);
+        expect(tag('LIVE'), (ink: c.onFill, edge: c.onFill, fill: null), reason: '$variant');
+        expect(tag('REC'), (ink: c.signal, edge: c.bg000, fill: c.bg000), reason: '$variant');
+        expect(tag('CAUTION'), (ink: c.onFill, edge: c.onFill, fill: null), reason: '$variant');
+        expect(tag('HOLD'), (ink: c.signal, edge: c.bg000, fill: c.bg000), reason: '$variant');
+        // The status icon is written in the same ink as the word.
+        for (final KkGlyph glyph in tester.widgetList<KkGlyph>(find.byType(KkGlyph))) {
+          expect(glyph.color, isIn(<Color>[c.onFill, c.signal]), reason: '$variant');
+        }
+        // A tag that was given colours keeps them.
+        expect(tag('OWN'), (ink: c.series2, edge: c.series2, fill: null));
+        expect(tag('MINE'), (ink: c.ink, edge: c.signal, fill: c.signal));
+      }
+
+      await pump(level: KkLevel.critical);
+      expect(tag('LIVE'), (ink: c.onFill, edge: c.onFill, fill: null));
+      expect(tag('REC'), (ink: c.alert, edge: c.bg000, fill: c.bg000));
+      await pump(frameColor: c.series2);
+      expect(tag('REC'), (ink: c.series2, edge: c.bg000, fill: c.bg000));
+
+      // On the quiet band a tag keeps its level colour, and a solid one is a
+      // ground plate there too.
+      await pump(variant: KkPanelVariant.quiet);
+      expect(tag('LIVE'), (ink: c.signal, edge: c.signal, fill: null));
+      expect(tag('CAUTION'), (ink: c.caution, edge: c.caution, fill: null));
+      expect(tag('REC'), (ink: c.signal, edge: c.bg000, fill: c.bg000));
+      expect(tag('HOLD'), (ink: c.nominal, edge: c.bg000, fill: c.bg000));
+      expect(tag('OWN'), (ink: c.series2, edge: c.series2, fill: null));
+      expect(tag('MINE'), (ink: c.ink, edge: c.signal, fill: c.signal));
+    });
+
+    testWidgets('a status tag in the head keeps everything but its colours', (WidgetTester tester) async {
+      const Key keyed = ValueKey<String>('keyed');
+      Future<void> pump({required bool head}) {
+        const List<Widget> tags = <Widget>[
+          KkStatusTag('rec', key: keyed, cjk: '録画', icon: KkIcons.bolt, size: KkStatusTagSize.lg),
+          KkStatusTag('raw', level: KkLevel.caution, glyph: false),
+          KkStatusTag.status(KkLevel.nominal, variant: KkStatusTagVariant.solid, showCjk: false),
+          KkStatusTag.status(KkLevel.offline, glyph: false),
+        ];
+        return pumpKk(
+          tester,
+          KkBox(
+            width: 720,
+            child: KkPanel(
+              cjk: '記録',
+              trailing: head ? tags : const <Widget>[],
+              child: head ? null : const KkRow(gap: 8, children: tags),
+            ),
+          ),
+        );
+      }
+
+      // What can be seen of the tags: their sizes, words, icons and status icons.
+      List<Object?> seen() {
+        final List<Object?> all = <Object?>[];
+        for (final Element tag in find.byType(KkStatusTag).evaluate()) {
+          Iterable<T> inTag<T extends Widget>() =>
+              tester.widgetList<T>(find.descendant(of: find.byWidget(tag.widget), matching: find.byType(T)));
+          all
+            ..add(tag.size)
+            ..addAll(inTag<Text>().map((Text text) => text.data))
+            ..addAll(inTag<KkIcon>().map((KkIcon icon) => icon.icon))
+            ..addAll(inTag<KkGlyph>().map((KkGlyph glyph) => glyph.level));
+        }
+        return all;
+      }
+
+      await pump(head: false);
+      final List<Object?> inBody = seen();
+      expect(inBody.whereType<String>(), <String>['REC', '録画', 'RAW', 'NOMINAL', 'OFFLINE', '断線']);
+      expect(inBody.whereType<KkIconData>(), <KkIconData>[KkIcons.bolt]);
+      expect(inBody.whereType<KkLevel>(), <KkLevel>[KkLevel.nominal]);
+      await pump(head: true);
+      expect(seen(), inBody);
+      expect(find.byKey(keyed), findsOneWidget);
+    });
+
     testWidgets('frame colours follow variant, level and theme', (WidgetTester tester) async {
       KkDecoration frameOf() {
         final KkBox box = tester.widget<KkBox>(

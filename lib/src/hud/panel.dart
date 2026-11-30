@@ -1,6 +1,7 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../controls/status_tag.dart';
 import '../foundation/colors.dart';
 import '../foundation/icons.dart';
 import '../foundation/level.dart';
@@ -92,6 +93,14 @@ class KkPanel extends StatefulWidget {
 
   /// Widgets at the right of the head, after [meta]: tags, small buttons.
   /// Plain text and icons among them take the head's ink.
+  ///
+  /// So does a [KkStatusTag] in this list, whose level colour would vanish on
+  /// the filled band: an outline tag is written in the on-fill ink there, and
+  /// a solid one is a plate in the screen ground with text in the frame
+  /// colour. On the quiet band a tag keeps its level colour, and a solid one
+  /// is a ground plate too. A tag that was given a `color` or an `onColor`
+  /// keeps its own, and so does a tag inside another widget: give that one
+  /// its colours yourself.
   final List<Widget> trailing;
 
   /// Critical and offline change the frame; other levels do not.
@@ -343,7 +352,7 @@ class _KkPanelState extends State<KkPanel> {
                   gap: m.space2,
                   children: <Widget>[
                     if (meta != null) KkText.num(meta, size: 11, weight: FontWeight.w600, color: dim),
-                    ...widget.trailing,
+                    for (final Widget item in widget.trailing) _onBand(item, c, frame, quiet: quiet),
                   ],
                 ),
               ),
@@ -374,6 +383,50 @@ class _KkPanelState extends State<KkPanel> {
       child: band,
     );
   }
+}
+
+/// [item] of [KkPanel.trailing] as it is shown in the head: a status tag in
+/// the ink of the band, anything else as it is.
+///
+/// `.kk-panel__head .kk-tag` of the stylesheet. On the band in the frame
+/// colour an outline tag is on-fill and a solid tag is a ground plate with
+/// frame-coloured text, whatever its level. On the quiet band an outline tag
+/// keeps its level colour, and a solid tag is a ground plate with its text in
+/// that colour.
+Widget _onBand(Widget item, KkColors c, Color frame, {required bool quiet}) {
+  if (item.runtimeType != KkStatusTag) return item;
+  final KkStatusTag tag = item as KkStatusTag;
+  // Colours that were chosen for this tag stay.
+  if (tag.color != null || tag.onColor != null) return tag;
+  final bool solid = tag.variant == KkStatusTagVariant.solid;
+  if (quiet && !solid) return tag;
+  final Color color = solid ? c.bg000 : c.onFill;
+  final Color? onColor = solid ? (quiet ? c.level(tag.level) : frame) : null;
+  final String? text = tag.text;
+  if (text == null) {
+    return KkStatusTag.status(
+      tag.level,
+      key: tag.key,
+      variant: tag.variant,
+      size: tag.size,
+      glyph: tag.glyph,
+      showCjk: tag.showCjk,
+      color: color,
+      onColor: onColor,
+    );
+  }
+  return KkStatusTag(
+    text,
+    key: tag.key,
+    cjk: tag.cjk,
+    level: tag.level,
+    variant: tag.variant,
+    size: tag.size,
+    glyph: tag.glyph,
+    icon: tag.icon,
+    color: color,
+    onColor: onColor,
+  );
 }
 
 class _PanelToggle extends StatelessWidget {
