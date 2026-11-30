@@ -25,15 +25,19 @@
   "repair:grid": "done",
   "fix:tokens-colors": "done",
   "attack:tokens-colors": "done",
-  "attack:screen-split": "stopped",
+  "attack:screen-split": "done",
   "repair:tokens-colors": "done",
-  "fix:text-frame": "stopped"
+  "fix:text-frame": "done",
+  "repair:screen-split": "stopped",
+  "attack:text-frame": "stopped"
  },
  "wf_8b33d8cd-073": {
   "repair:hud-panel": "done",
   "attack:ctl-plates": "done",
   "repair:ctl-plates": "done",
-  "fix:hud-matrix-log": "stopped",
-  "fix:ctl-choice": "stopped"
+  "fix:hud-matrix-log": "done",
+  "fix:ctl-choice": "done",
+  "attack:ctl-choice": "stopped",
+  "attack:hud-matrix-log": "stopped"
  }
 }

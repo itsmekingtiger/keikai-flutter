@@ -1,0 +1,96 @@
+--- /tmp/claude-0/-home-user/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad/fixes/text-frame/05/lib/src/widgets/frame.dart	2026-11-30 14:02:54.863882537 +0000
++++ lib/src/widgets/frame.dart	2026-11-30 14:10:40.354525363 +0000
+@@ -87,10 +87,15 @@
+ 
+ /// The foot band of a HUD widget: legend keys and notes in dim mono, wrapping.
+ class KkWidgetFoot extends StatelessWidget {
+-  const KkWidgetFoot({super.key, required this.children});
++  const KkWidgetFoot({super.key, required this.children, this.weight = FontWeight.w400});
+ 
+   final List<Widget> children;
+ 
++  /// The weight of the text in the band, which its [KkWidgetKey]s take too.
++  /// The foot of a HUD widget is 400. The legend of a chart is the same band
++  /// in 500.
++  final FontWeight weight;
++
+   @override
+   Widget build(BuildContext context) {
+     final KeikaiThemeData theme = KeikaiTheme.of(context);
+@@ -99,15 +104,36 @@
+     return KkBox(
+       padding: EdgeInsets.symmetric(horizontal: m.space3, vertical: m.space2),
+       edges: KkEdges(top: KkSide(c.line, width: m.stroke1)),
+-      child: DefaultTextStyle(
+-        style: theme.type.mono(11, color: c.inkDim),
+-        child: KkWrap(gap: m.space4, runGap: m.space1, children: children),
++      child: _KkFootScope(
++        weight: weight,
++        child: DefaultTextStyle(
++          style: theme.type.mono(11, weight: weight, color: c.inkDim),
++          child: KkWrap(gap: m.space4, runGap: m.space1, children: children),
++        ),
+       ),
+     );
+   }
+ }
+ 
++/// What a [KkWidgetFoot] hands down to the keys in it: the weight of its text.
++class _KkFootScope extends InheritedWidget {
++  const _KkFootScope({required this.weight, required super.child});
++
++  final FontWeight weight;
++
++  /// The weight of the foot around [context], or null outside a foot.
++  static FontWeight? weightOf(BuildContext context) =>
++      context.dependOnInheritedWidgetOfExactType<_KkFootScope>()?.weight;
++
++  @override
++  bool updateShouldNotify(_KkFootScope oldWidget) => oldWidget.weight != weight;
++}
++
+ /// One legend key: a colour swatch (a line or a box) and its label.
++///
++/// In a [KkWidgetFoot] the label has the weight of the foot's text. A key on
++/// its own (the legend row under a category bar) is the key of a chart legend
++/// and is set in 500.
+ class KkWidgetKey extends StatelessWidget {
+   const KkWidgetKey({super.key, required this.label, this.color, this.box = false, this.swatch, this.value});
+ 
+@@ -135,7 +161,7 @@
+       gap: 6,
+       children: <Widget>[
+         if (swatch != null) swatch! else if (sw != null) KkBox(width: box ? 10 : 12, height: box ? 10 : 3, fill: sw),
+-        KkText.num(label, size: 11, weight: FontWeight.w500, color: c.inkDim),
++        KkText.num(label, size: 11, weight: _KkFootScope.weightOf(context) ?? FontWeight.w500, color: c.inkDim),
+         if (value != null) KkText.num(value!, size: 11, weight: FontWeight.w600, color: c.ink),
+       ],
+     );
+@@ -152,6 +178,7 @@
+     this.meta,
+     this.trailing,
+     this.footer,
++    this.footerWeight = FontWeight.w400,
+     this.level,
+     this.fill,
+     this.border = true,
+@@ -168,6 +195,10 @@
+   /// Legend keys and notes for the foot band.
+   final List<Widget>? footer;
+ 
++  /// The weight of the text and the keys in the foot band: see
++  /// [KkWidgetFoot.weight].
++  final FontWeight footerWeight;
++
+   /// Critical turns the border red and adds the alarm glow; offline dashes it.
+   final KkLevel? level;
+ 
+@@ -210,7 +241,7 @@
+         children: <Widget>[
+           if (hasHead) KkWidgetHead(cjk: cjk, en: en, meta: meta, trailing: trailing),
+           if (expandBody) KkExpanded(child: child) else child,
+-          if (foot != null && foot.isNotEmpty) KkWidgetFoot(children: foot),
++          if (foot != null && foot.isNotEmpty) KkWidgetFoot(weight: footerWeight, children: foot),
+         ],
+       ),
+     );

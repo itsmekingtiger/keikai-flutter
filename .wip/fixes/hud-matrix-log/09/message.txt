@@ -1,0 +1,3 @@
+Keep the state and time columns of a KkSequence step when empty
+
+A step is a grid of 22 / 16 / 1fr / auto / auto with 12px between the columns, and a column with nothing in it is 0 wide but keeps its gap. The row left the state word and the time out when a step had none, and their gaps with them: the state word of a step without a time ended 12px too far right and its titles were 12px too wide, 24px with neither. Both columns are now always in the row, empty or not.

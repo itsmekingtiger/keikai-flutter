@@ -1,0 +1,3 @@
+Give KkWidgetKey the weight of the foot it is in
+
+A KkWidgetFoot is set in 400, as `.kk-wgt-foot` is, but KkWidgetKey forced its label to 500, the weight of a chart legend, so the keys in the feet of the node graph and the sequence diagram were one weight heavier than the design and than the notes beside them. A key now takes the weight of its foot: 400 unless the foot is given another, and the chart frame asks for 500, as `.kk-chart__legend` does. A key outside a foot stays 500.

@@ -1,3 +1,7 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
@@ -25,6 +29,51 @@ RenderKkBox _boxAround(WidgetTester tester, String text) {
   return tester.renderObject<RenderKkBox>(find.ancestor(of: find.text(text), matching: find.byType(KkBox)).first);
 }
 
+/// The focus rings painted by the segmented control found by [control], in its own coordinates.
+List<Rect> _ringsOf(WidgetTester tester, Finder control) {
+  final List<Rect> rings = <Rect>[];
+  expect(
+    control,
+    paints..everything((Symbol method, List<dynamic> arguments) {
+      if (method != #drawRect) return true;
+      final Paint paint = arguments[1] as Paint;
+      // A paint keeps its colour in single precision, so the two are compared as 8-bit channels.
+      final bool focus = paint.color.toARGB32() == KkColors.standby.focus.toARGB32();
+      if (paint.style == PaintingStyle.stroke && focus) rings.add(arguments[0] as Rect);
+      return true;
+    }),
+  );
+  return rings;
+}
+
+/// Where the 2px ring around the segment labelled [text] is painted, 2px away from it: the middle of its line.
+Rect _ringAround(WidgetTester tester, Finder control, String text) {
+  final Rect segment = tester.getRect(find.ancestor(of: find.text(text), matching: find.byType(KkBox)).first);
+  return segment.shift(-tester.getTopLeft(control)).inflate(3);
+}
+
+const Key _shot = ValueKey<String>('shot');
+
+/// Reads what the repaint boundary with the key [_shot] has on screen, at one device pixel per logical pixel:
+/// the result gives the colour at a point of the screen.
+Future<Color Function(Offset at)> _shoot(WidgetTester tester) async {
+  final RenderRepaintBoundary boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(_shot));
+  late ByteData bytes;
+  late int width;
+  await tester.runAsync(() async {
+    final ui.Image image = await boundary.toImage();
+    width = image.width;
+    bytes = (await image.toByteData())!;
+    image.dispose();
+  });
+  return (Offset at) {
+    final Offset local = boundary.globalToLocal(at);
+    // Bytes are red, green, blue, alpha.
+    final int i = (local.dy.floor() * width + local.dx.floor()) * 4;
+    return Color.fromARGB(bytes.getUint8(i + 3), bytes.getUint8(i), bytes.getUint8(i + 1), bytes.getUint8(i + 2));
+  };
+}
+
 void _noop() {}
 
 void _noopBool(bool value) {}
@@ -33,6 +82,40 @@ void _noopBool(bool value) {}
 Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
   await tester.sendKeyEvent(key);
   await tester.pump();
+}
+
+/// Presses [key] with [modifier] held and builds the frame that follows. Tells whether anything took the key.
+Future<bool> _chord(WidgetTester tester, LogicalKeyboardKey modifier, LogicalKeyboardKey key) async {
+  await tester.sendKeyDownEvent(modifier);
+  final bool handled = await tester.sendKeyEvent(key);
+  await tester.sendKeyUpEvent(modifier);
+  await tester.pump();
+  return handled;
+}
+
+/// What an app binds to a key of its own, Alt+Left here.
+class _BackIntent extends Intent {
+  const _BackIntent();
+}
+
+/// [child] in an app that goes back on Alt+Left and calls [onBack] when it does.
+Widget _withBackShortcut({required VoidCallback onBack, required Widget child}) {
+  return Shortcuts(
+    shortcuts: const <ShortcutActivator, Intent>{
+      SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): _BackIntent(),
+    },
+    child: Actions(
+      actions: <Type, Action<Intent>>{
+        _BackIntent: CallbackAction<_BackIntent>(
+          onInvoke: (_BackIntent intent) {
+            onBack();
+            return null;
+          },
+        ),
+      },
+      child: child,
+    ),
+  );
 }
 
 void main() {
@@ -181,6 +264,37 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('keys pressed with Alt, Ctrl or Meta held are left to the app', (WidgetTester tester) async {
+      final List<String> changes = <String>[];
+      int back = 0;
+      await pumpKk(
+        tester,
+        _withBackShortcut(
+          onBack: () => back++,
+          child: Hold<String>(
+            initial: '6h',
+            onChanged: changes.add,
+            builder: (BuildContext context, String value, ValueChanged<String> set) =>
+                KkSegmented<String>(segments: _ranges, value: value, onChanged: set),
+          ),
+        ),
+      );
+      await _press(tester, LogicalKeyboardKey.tab);
+      await _chord(tester, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.arrowLeft);
+      expect(back, 1, reason: 'the shortcut of the app ran');
+      expect(await _chord(tester, LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.end), isFalse);
+      expect(await _chord(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.arrowRight), isFalse);
+      expect(await _chord(tester, LogicalKeyboardKey.altRight, LogicalKeyboardKey.home), isFalse);
+      expect(changes, isEmpty);
+      // The focus did not move either: a plain arrow goes on from the segment that was selected.
+      await _press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(changes, <String>['1h']);
+      // Shift is not such a key. A browser moves a radio group with it held, too.
+      expect(await _chord(tester, LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.arrowRight), isTrue);
+      expect(changes, <String>['1h', '6h']);
+      expect(back, 1);
+    });
+
     testWidgets('Tab leaves the group in one step', (WidgetTester tester) async {
       final FocusNode after = FocusNode();
       addTearDown(after.dispose);
@@ -233,6 +347,143 @@ void main() {
       }
     });
 
+    testChecked('segments that need more width than there is give way and stay in the frame', (
+      WidgetTester tester,
+    ) async {
+      const List<KkSegment<String>> modes = <KkSegment<String>>[
+        KkSegment<String>(value: 'auto', cjk: '自動', label: 'auto'),
+        KkSegment<String>(value: 'standby', cjk: '平時', label: 'standby'),
+        KkSegment<String>(value: 'alert', cjk: '警報', label: 'alert'),
+        KkSegment<String>(value: 'drill', cjk: '訓練', label: 'drill'),
+      ];
+      final List<String> changes = <String>[];
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 300,
+          alignment: Alignment.topLeft,
+          child: KkSegmented<String>(segments: modes, value: 'auto', onChanged: changes.add),
+        ),
+      );
+      final Rect frame = tester.getRect(find.byType(KkSegmented<String>));
+      expect(frame.size, const Size(300, 32));
+      // Each of the four needs more than a quarter of the 298px inside the outline, so each gets a quarter.
+      double left = frame.left + 1;
+      for (final String label in <String>['AUTO', 'STANDBY', 'ALERT', 'DRILL']) {
+        final Rect segment = tester.getRect(find.ancestor(of: find.text(label), matching: find.byType(KkBox)).first);
+        expect(segment.left, moreOrLessEquals(left, epsilon: 0.01), reason: label);
+        expect(segment.width, moreOrLessEquals(74.5, epsilon: 0.01), reason: label);
+        left = segment.right;
+        // The label is the part that gives way, 12px before the end of the segment as ever.
+        final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text(label));
+        expect(text.overflow, TextOverflow.ellipsis, reason: label);
+        expect(text.size.width, lessThan(text.getMaxIntrinsicWidth(double.infinity)), reason: label);
+        expect(segment.right - tester.getRect(find.text(label)).right, moreOrLessEquals(12, epsilon: 0.01));
+      }
+      expect(left, moreOrLessEquals(frame.right - 1, epsilon: 0.01), reason: 'the last one ends at the outline');
+      // The lamp and the word before the label are whole.
+      final Rect drill = tester.getRect(find.ancestor(of: find.text('DRILL'), matching: find.byType(KkBox)).first);
+      expect(tester.getRect(find.text('訓練')).right, lessThan(tester.getRect(find.text('DRILL')).left));
+      await tester.tapAt(drill.center);
+      expect(changes, <String>['drill']);
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked('only the widest segments give way, and none when there is room', (WidgetTester tester) async {
+      const List<KkSegment<String>> shows = <KkSegment<String>>[
+        KkSegment<String>(value: 'all', label: 'all'),
+        KkSegment<String>(value: 'up', label: 'nominal'),
+        KkSegment<String>(value: 'trouble', label: 'trouble'),
+        KkSegment<String>(value: 'offline', label: 'offline'),
+      ];
+      const List<String> labels = <String>['ALL', 'NOMINAL', 'TROUBLE', 'OFFLINE'];
+      Widget build(double? width) => KkBox(
+        width: width,
+        alignment: Alignment.topLeft,
+        child: KkSegmented<String>(segments: shows, value: 'all', onChanged: (String v) {}),
+      );
+      List<double> widths() => <double>[for (final String label in labels) _boxAround(tester, label).size.width];
+
+      await pumpKk(tester, build(null));
+      final List<double> own = widths();
+      final double needed = tester.getSize(find.byType(KkSegmented<String>)).width;
+      expect(needed, moreOrLessEquals(own.reduce((double a, double b) => a + b) + 2, epsilon: 0.01));
+
+      // With exactly the width it needs, and with more, nothing changes.
+      await pumpKk(tester, build(needed));
+      expect(widths(), own);
+      // A column stretches the frame; the segments keep their widths at its start.
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 600,
+          child: KkColumn(
+            shrinkWrap: true,
+            children: <Widget>[KkSegmented<String>(segments: shows, value: 'all', onChanged: (String v) {})],
+          ),
+        ),
+      );
+      expect(tester.getSize(find.byType(KkSegmented<String>)).width, 600);
+      expect(widths(), own);
+
+      // 30px short: the short one keeps its width, the three long ones share the rest equally.
+      await pumpKk(tester, build(needed - 30));
+      final List<double> tight = widths();
+      expect(tester.getSize(find.byType(KkSegmented<String>)).width, moreOrLessEquals(needed - 30, epsilon: 0.01));
+      expect(tight[0], own[0], reason: 'ALL fits as it is');
+      final double share = (needed - 30 - 2 - own[0]) / 3;
+      for (int i = 1; i < 4; i++) {
+        expect(own[i], greaterThan(share), reason: labels[i]);
+        expect(tight[i], moreOrLessEquals(share, epsilon: 0.01), reason: labels[i]);
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testChecked('expand: the shares stay equal when the labels need more, and the labels give way', (
+      WidgetTester tester,
+    ) async {
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 202,
+          height: 40,
+          child: KkSegmented<String>(
+            segments: _ranges,
+            value: '6h',
+            expand: true,
+            lamp: false,
+            onChanged: (String v) {},
+          ),
+        ),
+      );
+      // The box fixes the height as well: 38px segments inside the outline.
+      expect(tester.getSize(find.byType(KkSegmented<String>)), const Size(202, 40));
+      for (final String label in <String>['1H', '6H', '24H', '7D']) {
+        expect(_boxAround(tester, label).size, const Size(50, 38), reason: label);
+      }
+      await pumpKk(
+        tester,
+        KkBox(
+          width: 122,
+          child: KkSegmented<String>(
+            segments: _ranges,
+            value: '6h',
+            expand: true,
+            lamp: false,
+            onChanged: (String v) {},
+          ),
+        ),
+      );
+      for (final String label in <String>['1H', '6H', '24H', '7D']) {
+        expect(_boxAround(tester, label).size.width, 30, reason: label);
+      }
+      // 30px less the 22px of padding leave 8px for a label: '24H' does not fit and ends in an ellipsis.
+      final RenderParagraph text = tester.renderObject<RenderParagraph>(find.text('24H'));
+      expect(text.size.width, moreOrLessEquals(8, epsilon: 0.01));
+      expect(text.didExceedMaxLines, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('a hovered idle segment turns bg-300 with ink text', (WidgetTester tester) async {
       await pumpKk(
         tester,
@@ -244,6 +495,75 @@ void main() {
       expect(_boxAround(tester, '1H').decoration!.fill, c.bg300);
       expect(kkTextOf(tester, '1H').color, c.ink);
       expect(_boxAround(tester, '6H').decoration!.fill, c.signal, reason: 'the selected one keeps its fill');
+    });
+
+    testWidgets('the focus ring follows the keyboard and goes when a pointer is pressed', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        RepaintBoundary(
+          key: _shot,
+          child: KkBox(
+            padding: const EdgeInsets.all(16),
+            child: Hold<String>(
+              initial: '6h',
+              builder: (BuildContext context, String value, ValueChanged<String> set) =>
+                  KkSegmented<String>(segments: _ranges, value: value, onChanged: set),
+            ),
+          ),
+        ),
+      );
+      final Finder control = find.byType(KkSegmented<String>);
+      // Whether the line of a ring is on screen above the segment labelled [text].
+      Future<bool> ringOnScreen(String text) async {
+        final Rect segment = tester.getRect(find.ancestor(of: find.text(text), matching: find.byType(KkBox)).first);
+        final Color Function(Offset at) shot = await _shoot(tester);
+        return shot(Offset(segment.center.dx, segment.top - 3)).toARGB32() == c.focus.toARGB32();
+      }
+
+      expect(_ringsOf(tester, control), isEmpty);
+      await _press(tester, LogicalKeyboardKey.tab);
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, '6H')]);
+      expect(await ringOnScreen('6H'), isTrue);
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, '7D')]);
+      expect(await ringOnScreen('6H'), isFalse);
+      expect(await ringOnScreen('7D'), isTrue);
+
+      // A mouse leaves the highlight mode as the keyboard set it. The press still hides the focus, as it does
+      // on every other control: the segment that was clicked is on, and no ring stays around another one.
+      await tester.tap(find.text('1H'), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(_boxAround(tester, '1H').decoration!.fill, c.signal);
+      expect(_ringsOf(tester, control), isEmpty);
+      expect(await ringOnScreen('7D'), isFalse);
+
+      // The next key that goes down shows it again, around the segment that has the focus.
+      await _press(tester, LogicalKeyboardKey.shiftLeft);
+      final List<Rect> rings = _ringsOf(tester, control);
+      expect(rings, hasLength(1));
+      const List<String> live = <String>['1H', '6H', '7D'];
+      final String focused = live.singleWhere((String text) => _ringAround(tester, control, text) == rings.single);
+      expect(await ringOnScreen(focused), isTrue);
+    });
+
+    testWidgets('a pinned focus state rings the tab stop', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        KkStateOverride(
+          focused: true,
+          child: KkSegmented<String>(segments: _ranges, value: '6h', onChanged: (String v) {}),
+        ),
+      );
+      final Finder control = find.byType(KkSegmented<String>);
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, '6H')]);
+      await pumpKk(
+        tester,
+        const KkStateOverride(
+          focused: true,
+          child: KkSegmented<String>(segments: _ranges, value: '6h'),
+        ),
+      );
+      expect(_ringsOf(tester, control), isEmpty, reason: 'a disabled control never looks focused');
     });
 
     testWidgets('adding and removing segments keeps working', (WidgetTester tester) async {
@@ -349,6 +669,41 @@ void main() {
       await _press(tester, LogicalKeyboardKey.home);
       expect(position.pixels, 0);
       expect(last, isNull, reason: 'the focus moved, nothing was toggled');
+    });
+
+    testWidgets('a segment that is removed with the focus does not leave its ring behind', (WidgetTester tester) async {
+      final FocusNode after = FocusNode();
+      addTearDown(after.dispose);
+      Widget build(int n) => KkColumn(
+        shrinkWrap: true,
+        cross: KkCrossAlign.start,
+        gap: 16,
+        children: <Widget>[
+          KkSegmented<int>.multi(
+            segments: <KkSegment<int>>[for (int i = 0; i < n; i++) KkSegment<int>(value: i, label: 'ch.$i')],
+            values: const <int>{},
+            onValuesChanged: (Set<int> v) {},
+          ),
+          KkButton(label: 'next', focusNode: after, onPressed: () {}),
+        ],
+      );
+      await pumpKk(tester, build(3));
+      final Finder control = find.byType(KkSegmented<int>);
+      after.requestFocus();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      expect(_ringsOf(tester, control), <Rect>[_ringAround(tester, control, 'CH.2')]);
+
+      await tester.pumpWidget(kkHarness(build(2)));
+      await tester.pump();
+      expect(after.hasPrimaryFocus, isTrue, reason: 'the focus went back to where it came from');
+      expect(_ringsOf(tester, control), isEmpty);
+      await tester.pumpWidget(kkHarness(build(3)));
+      await tester.pump();
+      expect(_ringsOf(tester, control), isEmpty, reason: 'no segment has the focus');
     });
 
     testWidgets('announces toggle buttons', (WidgetTester tester) async {
@@ -540,6 +895,52 @@ void main() {
       await tester.tap(find.text('A'));
       await tester.tap(find.byType(KkIcon), warnIfMissed: false);
       expect(calls, 0);
+    });
+
+    testWidgets('a semantic label is read instead of the words of the chip', (WidgetTester tester) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      await pumpKk(
+        tester,
+        KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          children: <Widget>[
+            KkChip(label: 'add note', icon: KkIcons.plus, semanticLabel: 'Add a note', onPressed: () {}),
+            KkChip.filter(
+              label: 'critical',
+              cjk: '警報',
+              selected: true,
+              semanticLabel: 'Only critical',
+              onSelected: (bool v) {},
+            ),
+            KkChip.suggestion(label: 'last 24h', semanticLabel: 'The last day', onPressed: () {}),
+            KkChip.input(label: 'op-07', cjk: '宛先', semanticLabel: 'Operator 7', onRemove: () {}),
+            KkChip.input(
+              label: 'op-08',
+              semanticLabel: 'Operator 8',
+              removeLabel: 'Remove operator 8',
+              onPressed: () {},
+              onRemove: () {},
+            ),
+            KkChip(label: 'plain', cjk: '普通', onPressed: () {}),
+          ],
+        ),
+      );
+      SemanticsNode chip(int i) => tester.getSemantics(find.byType(KkChip).at(i));
+      expect(chip(0), isSemantics(label: 'Add a note', isButton: true, hasTapAction: true));
+      expect(chip(1), isSemantics(label: 'Only critical', hasToggledState: true, isToggled: true, hasTapAction: true));
+      expect(chip(2), isSemantics(label: 'The last day', isButton: true));
+      // An input chip keeps its remove button, as a node of its own.
+      expect(chip(3), isSemantics(label: 'Operator 7'));
+      expect(tester.getSemantics(find.bySemanticsLabel('Remove')), isSemantics(isButton: true, hasTapAction: true));
+      expect(chip(4), isSemantics(label: 'Operator 8', isButton: true, hasTapAction: true));
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Remove operator 8')),
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+      // Without one the words are read.
+      expect(chip(5), isSemantics(label: '普通\nPLAIN', isButton: true));
+      handle.dispose();
     });
   });
 
@@ -805,6 +1206,37 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('keys pressed with Alt, Ctrl or Meta held are left to the app', (WidgetTester tester) async {
+      final List<String> changes = <String>[];
+      int back = 0;
+      await pumpKk(
+        tester,
+        _withBackShortcut(
+          onBack: () => back++,
+          child: Hold<String>(
+            initial: 'manual',
+            onChanged: changes.add,
+            builder: (BuildContext context, String value, ValueChanged<String> set) =>
+                KkRadioGroup<String>(options: _modes, value: value, onChanged: set),
+          ),
+        ),
+      );
+      await _press(tester, LogicalKeyboardKey.tab);
+      await _chord(tester, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.arrowLeft);
+      expect(back, 1, reason: 'the shortcut of the app ran');
+      expect(await _chord(tester, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.arrowDown), isFalse);
+      expect(await _chord(tester, LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.end), isFalse);
+      expect(await _chord(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.home), isFalse);
+      expect(changes, isEmpty);
+      // The focus did not move either: a plain arrow goes on from the option that was chosen.
+      await _press(tester, LogicalKeyboardKey.arrowUp);
+      expect(changes, <String>['auto']);
+      // Shift is not such a key. A browser moves a radio group with it held, too.
+      expect(await _chord(tester, LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.arrowDown), isTrue);
+      expect(changes, <String>['auto', 'manual']);
+      expect(back, 1);
+    });
+
     testWidgets('with nothing chosen Tab lands on the first live option', (WidgetTester tester) async {
       String? chosen;
       await pumpKk(
@@ -860,6 +1292,63 @@ void main() {
       await tester.tap(find.text('MANUAL'));
       expect(kkTextOf(tester, 'AUTO').color, c.inkFaint);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the mark: a chosen option keeps its signal outline when it is disabled', (WidgetTester tester) async {
+      // What matches the hexagon on its ground, in [edge], with or without the core.
+      Object mark(Color edge, {required bool core}) {
+        PaintPattern outline() => paints
+          ..path(color: c.bg100, style: PaintingStyle.fill)
+          ..path(color: edge, style: PaintingStyle.stroke, strokeWidth: 1.5);
+        return core
+            ? (outline()..path(color: c.signal, style: PaintingStyle.fill))
+            : allOf(outline(), isNot(outline()..path()));
+      }
+
+      await pumpKk(
+        tester,
+        KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          gap: 16,
+          children: <Widget>[
+            KkRadioGroup<String>(options: _modes, value: 'manual', onChanged: (String v) {}),
+            KkRadioGroup<String>(options: _modes, value: 'locked', onChanged: (String v) {}),
+            const KkRadioGroup<String>(options: _modes, value: 'auto'),
+          ],
+        ),
+      );
+      final Finder marks = find.descendant(of: find.byType(KkRadioGroup<String>), matching: find.byType(CustomPaint));
+      expect(marks, findsNWidgets(12));
+      // A live group: the chosen option in signal, the others in faint ink, the disabled one in offline.
+      expect(marks.at(0), mark(c.inkFaint, core: false));
+      expect(marks.at(1), mark(c.signal, core: true));
+      expect(marks.at(2), mark(c.offline, core: false));
+      // The disabled option is the chosen one. In the style sheet "checked" is the stronger rule: the hexagon
+      // stays in signal around the signal core, and only the label goes faint.
+      expect(marks.at(6), mark(c.signal, core: true));
+      final Finder label = find.ancestor(of: find.text('LOCKED').at(1), matching: find.byType(KkText));
+      expect(tester.widget<KkText>(label.first).color, c.inkFaint);
+      // A disabled group: the same for its chosen option, offline for the others.
+      expect(marks.at(8), mark(c.signal, core: true));
+      expect(marks.at(9), mark(c.offline, core: false));
+      expect(marks.at(11), mark(c.offline, core: false));
+    });
+
+    testWidgets('the mark: a hovered option is outlined in signal, unless it is disabled', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        KkStateOverride(
+          hovered: true,
+          child: KkRadioGroup<String>(options: _modes, value: null, onChanged: (String v) {}),
+        ),
+      );
+      final Finder marks = find.descendant(of: find.byType(KkRadioGroup<String>), matching: find.byType(CustomPaint));
+      PaintPattern outline(Color edge) => paints
+        ..path(color: c.bg100, style: PaintingStyle.fill)
+        ..path(color: edge, style: PaintingStyle.stroke, strokeWidth: 1.5);
+      expect(marks.at(0), outline(c.signal));
+      expect(marks.at(2), outline(c.offline));
     });
 
     testWidgets('announces radio buttons', (WidgetTester tester) async {
@@ -951,6 +1440,27 @@ void main() {
       expect(tester.getSize(find.byType(KkSwitch)).height, 24);
     });
 
+    testWidgets('the words in the cells are set in capitals, like every Latin label', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        KkSwitch(value: true, offLabel: 'safe', onLabel: 'armed', label: 'master arm', onChanged: (bool v) {}),
+      );
+      expect(find.text('SAFE'), findsOneWidget);
+      expect(find.text('ARMED'), findsOneWidget);
+      expect(find.text('MASTER ARM'), findsOneWidget);
+      // Written in capitals or not, a word takes the same cell.
+      final Size typed = _boxAround(tester, 'ARMED').size;
+      await pumpKk(
+        tester,
+        KkSwitch(value: true, offLabel: 'SAFE', onLabel: 'ARMED', label: 'master arm', onChanged: (bool v) {}),
+      );
+      expect(_boxAround(tester, 'ARMED').size, typed);
+      // A word without capitals is left as it is.
+      await pumpKk(tester, KkSwitch(value: false, offLabel: '切', onLabel: '入', onChanged: (bool v) {}));
+      expect(find.text('切'), findsOneWidget);
+      expect(find.text('入'), findsOneWidget);
+    });
+
     testWidgets('Enter toggles it; accessibility sees a switch', (WidgetTester tester) async {
       final SemanticsHandle handle = tester.ensureSemantics();
       bool? last;
@@ -965,6 +1475,33 @@ void main() {
         tester.getSemantics(find.bySemanticsLabel('Coolant pump')),
         isSemantics(hasToggledState: true, isToggled: true, hasTapAction: true),
       );
+      handle.dispose();
+    });
+
+    testWidgets('accessibility is told the label and the state, not the words in the cells', (
+      WidgetTester tester,
+    ) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      await pumpKk(
+        tester,
+        KkColumn(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          children: <Widget>[
+            KkSwitch(value: true, label: 'aux power', cjk: '補助電源', onChanged: (bool v) {}),
+            KkSwitch(value: false, offLabel: 'safe', onLabel: 'armed', label: 'master arm', onChanged: (bool v) {}),
+            KkSwitch(value: false, onChanged: (bool v) {}),
+          ],
+        ),
+      );
+      SemanticsNode node(int i) => tester.getSemantics(find.byType(KkSwitch).at(i));
+      // Both words are always there, so they say nothing about the state. That is what "toggled" is for.
+      expect(
+        node(0),
+        isSemantics(label: '補助電源\nAUX POWER', hasToggledState: true, isToggled: true, hasTapAction: true),
+      );
+      expect(node(1), isSemantics(label: 'MASTER ARM', hasToggledState: true, isToggled: false));
+      expect(node(2), isSemantics(label: '', hasToggledState: true, isToggled: false, hasTapAction: true));
       handle.dispose();
     });
   });

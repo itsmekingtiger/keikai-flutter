@@ -1,0 +1,3 @@
+Say what KkScreen gives its regions without a height limit
+
+The docs of scrollNav and scrollSide promised content the exact height of its region, which only holds on a screen with a height limit: without one a region that is stretched is told to be at least as tall as the tallest one, with no upper limit, so that the screen hears of it when the region's content grows. The docs now say so, and that what takes up spare room only when the height is exact keeps its own height there. Tests pin what a stretched body, nav and side are given without a height limit, that the two switches change nothing there, and that the screen grows with what is inside a panel in the stretched body.

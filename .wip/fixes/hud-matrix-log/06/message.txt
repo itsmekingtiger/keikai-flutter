@@ -1,0 +1,3 @@
+Run the wipe of a KkDataLog line from the moment the line arrived
+
+A new line stayed new until a row had played its wipe to the end, so a line that arrived out of view wiped in whenever its row was first built, minutes later, and a row that scrolled away mid-wipe started over. The log now notes when each new line arrived, and a row reads the frame clock against that: built late or built again it shows what is left of the second, and nothing after it. A row is rebuilt once per step of the wipe instead of every frame.

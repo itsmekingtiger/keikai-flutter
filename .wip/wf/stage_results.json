@@ -2068,5 +2068,477 @@
   "goldensAffected": [],
   "testsRun": "1) `flutter test test/foundation/tokens_test.dart` (after the final edit) -> `00:00 +35: All tests passed!`\n2) `flutter test test/foundation/tokens_test.dart --plain-name 'rowsHeight of no rows sizes a box'` -> `00:00 +1: All tests passed!`\n3) `dart analyze test/foundation/tokens_test.dart` -> `No issues found!`\n4) Mutation check in a private copy with the old rowsHeight formula: `flutter test --no-pub test/foundation/tokens_test.dart` -> `00:00 +32 -3: Some tests failed.` (the three failures are 'rowsHeight: no rows have no height', the grid test, and the new box test with 'BoxConstraints has a negative minimum height.').\n5) Whole suite, once: `flutter test test/foundation test/foundation_sheet_test.dart test/layout test/controls test/hud test/charts test/inputs test/shell test/diagram test/table test/example test/readme_test.dart test/example_keikai_only_test.dart` -> `08:55 +2383 -26: Some tests failed.` The 26: 14 sheet goldens (charts_sheet 1.20%, controls_sheet 0.69%, hud_sheet 0.02%, inputs_sheet 0.03%, layout_sheet 0.11%, shell_sheet 0.16%, table_sheet 0.03%, each in standby and alert), 9 golden images of the example app in test/example/app_golden_test.dart (app_catalogue, app_diagram, app_log, app_procedure, app_settings, app_situation, app_situation_alert, app_situation_compact, app_systems, 0.10% to 0.23%), and 3 tests in test/controls/selection_test.dart ('the keys bring ... into view'). No failure in test/foundation; foundation_sheet and diagram_sheet passed.\n6) `flutter test test/controls/selection_test.dart` (rerun after the suite) -> `00:05 +49: All tests passed!`\nLog of run 5: /tmp/claude-0/-home-user-keikai-flutter/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad/tokens-colors-r2-full.log",
   "notes": "Only /home/user/keikai/test/foundation/tokens_test.dart changed (one hunk); no source file, no public API, no pixels. Snapshot: /tmp/claude-0/-home-user/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad/fixes/tokens-colors/04 (folders 01 to 03 were already there from the earlier round and are untouched). The scratch directory test/_review/fix-tokens-colors is deleted.\n\nFailures left in the suite run, none of which this change can cause (nothing imports tokens_test.dart and no source changed):\n- The 14 sheet goldens and the 9 example app goldens listed under testsRun come from other fixes of this round. I regenerated nothing. Note that the 9 in test/example/app_golden_test.dart are golden images but not `*_sheet_test.dart` files, so they fall outside the wording of the rule about failures that may be left; they need the same decision as the sheets.\n- The 3 failures in test/controls/selection_test.dart were another agent's work caught half way: those three tests do not exist in keikai-before, the test file was written at 13:23:15 and lib/src/controls/radio.dart and segmented.dart at 13:24, while my run compiled that file in between. Rerun alone afterwards, the file passes (49 tests).\n\nFormatting: `dart format --line-length 120` on tokens_test.dart rewraps five statements this change does not touch, because the file has four lines over 120 columns that are also in keikai-before (now lines 276, 328, 329 and 450). I put those lines back as they were so the commit holds only the one hunk; the new lines are laid out exactly as the formatter prints them. Several other files in the group (lib/src/foundation/tokens.dart, colors.dart) are not formatter-clean either, so the formatter should not be run over whole files here without expecting unrelated churn.\n\nObservation outside my files, not changed: KkBox accepts a negative width or height silently (RenderKkBox enforces its additional constraints without validating them, lib/src/layout/box.dart:241). Whether it should assert, as SizedBox does, is a question for the owner of that file.\n\nMemory: the session's memory index was empty; nothing in this report comes from memory."
+ },
+ "wf_e9318727-326|attack:screen-split": {
+  "problems": [
+   {
+    "file": "lib/src/layout/split.dart",
+    "line": 555,
+    "title": "Fix 111 takes the exact cross extent away from the stretched pane: a panel, a column with a spacer or a sheet in the shorter pane no longer fills it",
+    "severity": "medium",
+    "explanation": "The stretch pass now lays the shorter pane out with `_pane(main, cross, double.infinity)` where it used `_pane(main, cross, cross)`. The pane's own box is still as tall as the other pane, but everything inside it now sees \"at least this tall, no limit\" instead of \"exactly this tall\". The package's filling widgets only fill an exact height: KkFillColumn, the column under every KkPanel (hud/fill_column.dart:112, `minHeight: constraints.hasTightHeight ? left : 0`), RenderKkFlex (flexible children share only when the main axis has a limit) and KkSheet (shell/sheet.dart:187, `pinned = constraints.hasTightHeight`). So in the composition finding 111 itself calls the normal one (a horizontal KkSplit in the scrolling body of a KkScreen) the content of the shorter pane went from filling the pane to sitting at its natural height with empty panel under it. Nothing pins what the content of a stretched pane is given, so no test failed, and the report does not mention the change (its notes raise the KkSheet / KkColumn point only for finding 113). It is a trade, not a slip: an exact extent is what made the pane a relayout boundary. But it changes the rendering of a mainstream composition and is neither compensated, tested nor documented (the class doc still says only \"Both panes fill the cross axis\").",
+    "evidence": "Throwaway tests, old split.dart (from keikai-before, every other file current) against the new one, pumpKk, alignment: null.\n\n1. Size 1000x600: KkScreen(commandBar: KkCommandBar(name: 'keikai', node: 'HQ-03'), body: KkSplit(first: KkPanel(boot: false, cjk: '負荷', flush: true, child: KkBarChart(labels, one series, frame: false, animate: false, boot: false)), second: KkPanel(boot: false, cjk: '記録', child: SizedBox(height: 420))))\nOLD panels (16,64,496,550) | (504,64,984,550); chart Rect.fromLTRB(17.0, 97.0, 495.0, 549.0)\nNEW panels (16,64,496,550) | (504,64,984,550); chart Rect.fromLTRB(17.0, 97.0, 495.0, 237.0)   <- 312px of empty panel under the chart\n\n2. Size 808x600: KkScroll(child: KkSplit(first: KkPanel(boot: false, cjk: '記録', child: KkColumn(children: [box('top', null, 20), KkSpacer(), box('bottom', null, 20)])), second: box('tall', null, 300)))\nOLD bottom Rect.fromLTRB(17.0, 263.0, 383.0, 283.0)   NEW bottom Rect.fromLTRB(17.0, 69.0, 383.0, 89.0)   (split 808x300 and panel 400x300 in both)\n\n3. The same KkColumn directly as the first pane: OLD bottom y 280..300, NEW y 20..40.\n\n4. first: KkSheet(cjk: '詳細', en: 'detail', showClose: false, actions: [KkButton(key: ok, ...)], child: box(null, 40)), second: box(null, 500): sheet (0,0,400,500) in both; OLD ok Rect.fromLTRB(336.0, 452.0, 384.0, 488.0) (foot row on the bottom edge), NEW ok Rect.fromLTRB(336.0, 129.0, 384.0, 165.0).\n\nWhy not simply go back: a prototype that restored the exact extent and recorded the dependency by asking each pane for its baseline after layout passed all 35 tests of split_test.dart, but a row growing 20 -> 700 inside a KkPanel in the stretched pane left the split at 300 (the panel body is itself held to an exact height). The new code follows that growth (split 766).",
+    "suggestedFix": "Keep the least-extent stretch and let the filling widgets fill a least extent that has no limit: KkFillColumn hands its body `max(0, constraints.minHeight - used)` as least height, RenderKkFlex shares `minMain - allocated - gaps` among its flexible children when the main axis has a minimum and no limit, KkSheet pins at `constraints.minHeight` when `minHeight > 0 && !hasBoundedHeight` (the last two are already in the fixer's notes for 113). These are outside split.dart. In split_test.dart add tests that pin what the content of the stretched pane is given (a panel with a chart, a column with a spacer), and until the other files change say in KkSplit's doc that the shorter pane's content is given a least extent, not an exact one."
+   },
+   {
+    "file": "lib/src/layout/screen.dart",
+    "line": 474,
+    "title": "Without a height limit a stretched region no longer gets an exact height: body content stops filling, and scrollNav / scrollSide off do not give \"exactly the height of the region\"",
+    "severity": "low",
+    "explanation": "The same trade as in the split, in the `stretch` helper of fix 112 (used at 519-521, 542-544, 569). Before, the body beside a taller nav or side was laid out with `BoxConstraints.tightFor(width: bodyW, height: middle)`; now it gets `minHeight: middle` and no limit, so a KkPanel or a KkColumn with a spacer in the body of a screen without a height limit no longer fills its region (840px and wider). The doc comments added with finding 113 also promise more than this gives: scrollNav off, \"it is then given exactly the height of the region\" (139-144), and scrollSide off, \"a `KkSheet` then keeps its head and foot in place ... given exactly the height of the region\" (146-152). In a screen without a height limit the content is only given a least height, so the doc's own examples (a column with a spacer, a sheet with its foot in place) do not work there. No test covers the switches or body content without a height limit.",
+    "evidence": "Throwaway tests, pumpKk, alignment: null.\n\nBody, old screen.dart against new, 1000x600: KkScroll(child: KkScreen(padding: EdgeInsets.zero, nav: box('nav', 72, 500), body: KkPanel(boot: false, cjk: '記録', child: KkColumn(children: [box('top', null, 20), KkSpacer(), box('bottom', null, 20)]))))\nOLD panel (72,0,1000,500), bottom Rect.fromLTRB(89.0, 463.0, 983.0, 483.0)\nNEW panel (72,0,1000,500), bottom Rect.fromLTRB(89.0, 69.0, 983.0, 89.0)\nThe KkColumn directly as body: OLD bottom y 480..500, NEW y 20..40.\n\nNew switches, 1200x700: KkScroll(child: KkScreen(commandBar: box(48), footer: box(32), body: box(null, 900), side: KkSheet(cjk, en, actions: [ok], child: box(null, 100)), scrollSide: false))\nsheet Rect.fromLTRB(800.0, 48.0, 1200.0, 980.0), ok Rect.fromLTRB(1136.0, 237.0, 1184.0, 273.0), footer top 980: the foot row is 695px above the bottom edge of the region.\nSame screen with nav: KkBox(width: 72, child: KkColumn(children: [box('top', null, 56), KkSpacer(), box('bottom', null, 56)])), scrollNav: false: bottom Rect.fromLTRB(0.0, 104.0, 72.0, 160.0) in a region y 48..980.",
+    "suggestedFix": "The same remedy as for the split (KkFillColumn, RenderKkFlex and KkSheet fill a least height that has no limit), after which both cases come out right. Until then say \"with a height limit\" in the two doc comments, and add tests for body content beside a taller nav and for the two switches in a screen without a height limit."
+   },
+   {
+    "file": "lib/src/layout/split.dart",
+    "line": 133,
+    "title": "Without a main-axis limit, where the handle cannot move, keys, steps and drags still rewrite the ratio and call onChanged, and the slider offers positions it cannot reach",
+    "severity": "low",
+    "explanation": "`_setExtent` compares the clamped extent with `_extentNow(r)`, which is `clampFirst(_ratio * available)`: where the ratio would put the divider. Without a main-axis limit the layout does not use the ratio at all (538-547: `first = mainOf(sa)`, `available = first + mainOf(sb)`), so `available` is positive and every interaction finds a \"next\" that differs from `_extentNow`, stores a new ratio and reports it while nothing moves. The LayoutBuilder's `step` (242) likewise promises `clampFirst(first ± 5%)`. This is the symptom of findings 116 and 117 in the one mode the class doc describes as \"the handle does not move\"; the statement of fix 117 (\"an interaction that does not move the divider now changes nothing and reports nothing\") does not hold there, and when the split gets a limit later the divider turns up somewhere the operator never put it. The behaviour is older than this round; the fixes leave it and no test covers it.",
+    "evidence": "Throwaway test (testChecked, semantics on). The same OverflowBox around the split with and without a width limit, so that its state is kept:\nOverflowBox(alignment: topLeft, minWidth: 0, maxWidth: W, minHeight: 0, maxHeight: 100, child: KkSplit(focusNode: node, onChanged: log.add, first: box('a', 100, 40), second: box('b', 50, 60)))\nW = 408: first pane 200. W = double.infinity: first pane 100.\n\"start: a 100.0 value 67% +68% -62%\"\n\"after Arrow Right: a 100.0 log [0.5266666666666666] value 67%\"\n\"after increase: a 100.0 log [0.5266666666666666, 0.58] value 67% +68%\"\n\"after a 30px drag: a 100.0 log [0.5266666666666666, 0.58, 0.68] value 67%\"\n\"with 408 to live in again: a 272.0 (it had been at 200)\"",
+    "suggestedFix": "Let RenderKkSplit remember whether its last layout had a main-axis limit (a getter next to `available`, and a field of `_KkSplitHandleConstraints`). `_setExtent` returns when it had none, and the handle then announces its value for both steps, as it does at a minimum. Add a test with a split that has no main-axis limit."
+   },
+   {
+    "file": "lib/src/layout/split.dart",
+    "line": 456,
+    "title": "The divider is on a whole logical pixel only: not at fractional pixel ratios (unlike KkGrid, which the report cites), not at the second pane's minimum in a container of fractional extent, not without a main-axis limit",
+    "severity": "low",
+    "explanation": "`_clampFirst` rounds the requested extent to a logical pixel and then clamps it to [lo, hi]. Three cases are left between pixels. (1) `hi = available - minSecond` is fractional whenever the split's own extent is (a third of a row, a flex share), so a divider at the second pane's minimum (ratio 1, End, a drag to the end) sits between pixels. (2) The branch without a main-axis limit takes `first = mainOf(sa)` as it comes (545). (3) The rounding is to logical pixels at every device pixel ratio. The report justifies (3) with \"same choice as KkGrid\", but KkGrid as it stands places its edges on device pixels when the ratio is not a whole number (grid.dart 284-294 `_pixelScale`, 480-481 `_after`), so the two layout primitives of the package now snap to different grids at 1.25 / 1.5 / 1.75 / 2.625, and the reviewer's request (the device pixel grid) is met only at whole ratios.",
+    "evidence": "Throwaway tests (testChecked):\n(1) SizedBox(width: 400.5, height: 200, child: KkSplit(ratio: 1, first: box('a'), second: box('b'))): a Rect.fromLTRB(0.0, 0.0, 344.5, 200.0), b Rect.fromLTRB(352.5, 0.0, 400.5, 200.0).\n(2) UnconstrainedBox(alignment: topLeft, child: KkSplit(first: box('a', 100.5, 40), second: box('b', 50, 60))): handle Rect.fromLTRB(100.5, 0.0, 108.5, 60.0).\n(3) 401 wide at devicePixelRatio 1.5: first pane 197.0 logical = 295.5 device pixels; at 2.625: 517.125.\ngrid.dart 293-294: `final double ratio = _devicePixelRatio; return ratio.isFinite && ratio > 0 && ratio != ratio.roundToDouble() ? ratio : 1;` and 481: `(room * tracks * scale / count + gutter * gutters * scale).roundToDouble() / scale`.",
+    "suggestedFix": "Give RenderKkSplit the device pixel ratio the way KkGrid gets it (`MediaQuery.maybeDevicePixelRatioOf` in the widget, a `_pixelScale` of the ratio when it is fractional and 1 otherwise) and round on that grid. Bring `hi` down and `lo` up to that grid where this keeps `lo <= hi`, and place the divider on it in the branch without a main-axis limit. Or keep logical pixels and correct the report's and the doc's claim; cases (1) and (2) need the limits snapped either way."
+   }
+  ],
+  "summary": "The ten fixes hold up for what they set out to do. Four real problems remain: one medium, three low. Nothing I tried produced an exception or a protocol violation.\n\n**What I checked**\n- **Pinning.** I ran each snapshot's test file against the source of the snapshot before it (01, 03–10; 02 does not compile there because it uses the new parameters). Exactly the claimed regression tests fail each time. The one exception is \"a body that needs no stretching is laid out once\", which passes on the earlier source by design: it guards against a naive version of fix 114.\n- **Current state.** `flutter test test/layout/screen_test.dart test/layout/split_test.dart test/layout/measure_test.dart` gives +88, all passed. `dart analyze` on the four files is clean, and they are identical to snapshots 05 and 10.\n- **Other users.** `test/example/diagram_test.dart`, `test/example/shell_test.dart`, `test/readme_test.dart` and `test/layout/scroll_platform_test.dart` pass (+167 with measure_test). The whole example app is clean on all seven routes at three window sizes with `debugCheckIntrinsicSizes` on, so the new `RenderKkScreen` intrinsics upset nothing there.\n- **Attacks that found nothing.**\n  - 400 random raw screens under the self-checks (zero sizes, 5000px bars, least heights, fractional heights).\n  - 300 random splits with a main-axis limit and semantics on (1332 interactions): no report without a move, no move without a report, every slider promise kept.\n  - Growth and shrinking deep inside panels, sheets, columns, nested splits and nested screens.\n  - `enabled` and `axis` flipped mid-drag, a split removed mid-drag, extents of a billion pixels, no limit on either axis.\n\n**Problems**\n1. **Medium, fix 111.** The stretched pane is given a least extent instead of an exact one, so its content no longer fills it. In `KkScreen` > scrolling body > `KkSplit`, a chart in a panel in the shorter pane went from y 97..549 to 97..237, and a sheet's foot row left the bottom edge. This is the cost of following growth; going back to an exact extent does not work for content inside a panel (prototyped). It is untested and undocumented.\n2. **Low, fix 112.** The same change affects the body of a screen without a height limit. The new `scrollNav` / `scrollSide` docs promise \"exactly the height of the region\", which is not true there.\n3. **Low, fixes 116/117.** In a split without a main-axis limit, keys, steps and drags still rewrite the ratio and call `onChanged`, and the slider offers values it cannot reach.\n4. **Low, fix 115.** The divider is not on a pixel at fractional pixel ratios, at the second pane's minimum in a container of fractional extent, or without a main-axis limit. The report's \"same choice as KkGrid\" is not accurate: KkGrid snaps to device pixels at fractional ratios.\n\n**Verdicts**\nNone says \"not real\" or \"already fixed\". 113 (\"real, partly fixed\") is accurate. The default `KkScreen(side: KkSheet(...))` still gives sheet 48..668 with its button at 237..273, and the reason given for rejecting the intrinsic-height option is sound: `KkSheet` and `KkNavDrawer` build through `LayoutBuilder`.\n\n**Goldens**\n`test/layout/layout_sheet_test.dart` fails on both images, as reported (0.08%, 11304 and 11317 px). I ran it once, which rewrote the images in `test/layout/failures`. I did not regenerate any golden.\n\nThe scratch directory `test/_review/attack-screen-split/` is deleted and nothing else was edited. There were no memory notes for this session; nothing here comes from memory."
+ },
+ "wf_e9318727-326|fix:text-frame": {
+  "verdicts": [
+   {
+    "id": 128,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "reasoning": "Reproduced: KkTate('ー', size: 80) painted the horizontal dash (ink 70x12 px). The design sets the spine and .kk-tate with writing-mode: vertical-rl and text-orientation: upright, where a browser shapes with the font's `vert` feature. I parsed the GSUB tables of both bundled display faces: Zen Old Mincho has `vert` for 74 glyphs (long vowel mark, comma, full stop, brackets, dashes, ellipsis, wave dash, small kana), Noto Serif KR for 381, and the engine applies FontFeature.enable('vert') to a horizontal paragraph (checked on pixels: the ink lands where the vertical glyph's outline says). The presentation forms block was rejected: Unicode has no such form for the long vowel mark or the small kana. Fix: the painter of each character adds `vert` ahead of the style's own features, so a style can still turn it off. Characters without a vertical form, Hangul and Latin are pixel-identical to before, and no golden picture changes (no sheet sets such a character vertically).",
+    "changedFiles": [
+     "lib/src/widgets/text.dart",
+     "test/foundation/text_frame_test.dart"
+    ],
+    "regressionTests": [
+     "test/foundation/text_frame_test.dart: KkTate sets the vertical forms of its face the long vowel mark stands on end, in the middle of the column",
+     "test/foundation/text_frame_test.dart: KkTate sets the vertical forms of its face comma and full stop sit in the upper right corner of their cell",
+     "test/foundation/text_frame_test.dart: KkTate sets the vertical forms of its face small kana move up and to the right",
+     "test/foundation/text_frame_test.dart: KkTate sets the vertical forms of its face brackets turn to face along the column",
+     "test/foundation/text_frame_test.dart: KkTate sets the vertical forms of its face dashes, the ellipsis and the wave dash run down the column",
+     "test/foundation/text_frame_test.dart: KkTate sets the vertical forms of its face the fallback face gives its vertical forms too",
+     "test/foundation/text_frame_test.dart: KkTate sets the vertical forms of its face characters without a vertical form are the glyphs of horizontal text",
+     "test/foundation/text_frame_test.dart: KkTate sets the vertical forms of its face a style that turns the feature off keeps the horizontal forms",
+     "test/foundation/text_frame_test.dart: KkTate sets the vertical forms of its face a panel spine with a long vowel in it"
+    ],
+    "snapshot": "01"
+   },
+   {
+    "id": 129,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "reasoning": "Reproduced with a family loaded by FontLoader after the first layout: the horizontal KkText beside it was laid out again in the next frame (80 to 42.5 px wide), while the column kept painting the em-square glyphs of the stand-in face. RenderParagraph mixes in RelayoutWhenSystemFontsChangeMixin (rendering/object.dart) and clears its painter in systemFontsDidChange; RenderKkTate cached its TextPainters and did neither. Fix as suggested: RenderKkTate mixes it in and drops the cached painters in systemFontsDidChange() before calling super, so the next layout shapes the characters again.",
+    "changedFiles": [
+     "lib/src/widgets/text.dart",
+     "test/foundation/text_frame_test.dart"
+    ],
+    "regressionTests": [
+     "test/foundation/text_frame_test.dart: KkTate follows its fonts a face that arrives after the first layout is drawn in the next frame"
+    ],
+    "snapshot": "02"
+   },
+   {
+    "id": 133,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "reasoning": "Reproduced: a GestureDetector or a Listener around KkTate got no pointer event (taps 0, against 1 for horizontal text). RenderKkTate is a leaf and inherited RenderBox.hitTestSelf, which is false, while RenderParagraph answers true for its whole box. Fix as suggested: hitTestSelf returns true, over the whole column. The hud and example tests, which hold every use of vertical text, still pass.",
+    "changedFiles": [
+     "lib/src/widgets/text.dart",
+     "test/foundation/text_frame_test.dart"
+    ],
+    "regressionTests": [
+     "test/foundation/text_frame_test.dart: KkTate takes pointer events a detector around vertical text gets the tap, as one around horizontal text does",
+     "test/foundation/text_frame_test.dart: KkTate takes pointer events a listener around it sees the pointer"
+    ],
+    "snapshot": "03"
+   },
+   {
+    "id": 130,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "reasoning": "Reproduced: natural width 174.06 instead of 166.06, 16 px between subtitle and meta, and a head without meta or trailing 8 px too wide. .kk-wgt-head is a flex row with gap 8 whose meta has margin-left: auto. I did not take the suggested KkExpanded(KkRow(main: end)): it would centre `trailing` on the right-hand group instead of on the line (a tall trailing widget would make the head taller) and would change what a too-narrow head does. Instead the row no longer has a gap of its own: 8px gaps are placed between the parts, so the spacer adds only the free space to the gap before the meta. Nothing else moves: the meta keeps the baseline of the titles, trailing stays centred on the line, and when nothing fits the parts keep their widths one gap apart and are cut at the row's edge, as in the stylesheet. No golden picture changes, because every head in the sheets is wider than its content.",
+    "changedFiles": [
+     "lib/src/widgets/frame.dart",
+     "test/foundation/text_frame_test.dart"
+    ],
+    "regressionTests": [
+     "test/foundation/text_frame_test.dart: KkWidgetHead a head as wide as its content has one gap between subtitle and meta",
+     "test/foundation/text_frame_test.dart: KkWidgetHead a head that is just wide enough shows all of its meta",
+     "test/foundation/text_frame_test.dart: KkWidgetHead a head without meta or trailing ends with its titles",
+     "test/foundation/text_frame_test.dart: KkWidgetHead meta and trailing follow each other at the right end, one gap apart",
+     "test/foundation/text_frame_test.dart: KkWidgetHead meta or trailing alone stands at the right end",
+     "test/foundation/text_frame_test.dart: KkWidgetHead a head that is too narrow keeps its parts one gap apart and is cut at its edge"
+    ],
+    "snapshot": "04"
+   },
+   {
+    "id": 131,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "reasoning": "Reproduced: with cjk: '' the subtitle started at x=20 instead of 12, and a frame with cjk: '' and en: '' grew a head band (91 px tall instead of 52). KkLabel, the panel head and the time picker already treat an empty string as absent. Fix: KkWidgetHead leaves out a title, subtitle or meta that is null or empty, with its gap, and KkWidgetFrame decides by the same test whether it has a head. A head that has only a subtitle, a meta or a trailing widget is still shown, as tall as that part.",
+    "changedFiles": [
+     "lib/src/widgets/frame.dart",
+     "test/foundation/text_frame_test.dart"
+    ],
+    "regressionTests": [
+     "test/foundation/text_frame_test.dart: an empty string is no title KkWidgetHead leaves no room for an empty title, subtitle or meta",
+     "test/foundation/text_frame_test.dart: an empty string is no title KkWidgetFrame has no head band for empty titles"
+    ],
+    "snapshot": "05"
+   },
+   {
+    "id": 132,
+    "real": true,
+    "fixed": false,
+    "alreadyFixed": false,
+    "reasoning": "Real: .kk-wgt-foot is `font: 400 11px/1` and .kk-wgt-key sets no weight, while KkWidgetKey forces w500 (measured: label w500 in a w400 foot). Not fixed in the tree, because a correct fix needs lib/src/charts/plot.dart, which is outside this group's files. The same KkWidgetFoot and KkWidgetKey are the legend of every chart, and .kk-chart__legend is 500: once the key takes the weight of its foot (400), every chart legend turns 400 too unless KkChartFrame asks for 500. I made the frame.dart change and saw exactly that (charts_sheet, charts_sheet_alert and the hover goldens failed, not on purpose), so I took it out again. Nothing in frame.dart can tell a chart legend from a widget foot: both arrive as KkWidgetFrame(footer:) or KkWidgetFoot(children:). The change is written and tested and waits with its two-line companion for plot.dart (see notes): with both, only the key labels in the feet of the node graph and the sequence diagram change.",
+    "changedFiles": [],
+    "regressionTests": []
+   }
+  ],
+  "goldensAffected": [],
+  "testsRun": "1) flutter test test/foundation test/foundation_sheet_test.dart test/layout test/controls test/hud test/charts test/inputs test/shell test/diagram test/table test/example test/readme_test.dart test/example_keikai_only_test.dart (once, with the five fixes in place) -> \"07:44 +2413 -9: Some tests failed.\" The nine failures are not from this group: test/layout/split_test.dart does not compile (RenderKkSplit.devicePixelRatio, split.dart was being edited at 14:24), test/hud/data_log_test.dart \"a log first shown with more lines than fit...\" (data_log.dart was being edited at 14:24), and seven goldens: layout sheet x2, controls sheet x2, hud sheet x2, app_golden_test \"procedure at 1440 x 900\". I rendered all 33 golden pictures in a private copy of the tree as it was then, once with this group's two source files as they were before and once as they are now: the 33 pairs are byte-identical, and the same seven fail either way. Log: /tmp/claude-0/-home-user-keikai-flutter/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad/tf/full-run.log\n2) flutter test test/foundation/text_frame_test.dart test/foundation/widgets_test.dart (last run, after cleaning up) -> \"00:06 +83: All tests passed!\"\n3) dart analyze lib/src/widgets/text.dart lib/src/widgets/frame.dart test/foundation/text_frame_test.dart -> \"No issues found!\"",
+  "notes": "SNAPSHOTS: 01-05 under /tmp/claude-0/-home-user/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad/fixes/text-frame/ (01 vertical forms, 02 font changes, 03 pointer events, 04 head gap, 05 empty titles). They are cumulative; the tree matches 03 for text.dart and 05 for frame.dart and the test file. No existing test was edited. No public signature changed.\n\nGOLDENS: none of the five fixes changes a golden picture (verified twice by rendering every golden picture with and without them in a private copy).\n\nFINDING 132 NEEDS AN EDIT OUTSIDE MY FILES (not made). Ready to apply, nothing of it is in the tree or in the snapshot folder: /tmp/claude-0/-home-user-keikai-flutter/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad/tf/pending-132/ holds lib/src/widgets/frame.dart and test/foundation/text_frame_test.dart (whole files = snapshot 05 plus the change and 5 tests), frame.dart.diff and text_frame_test.dart.diff (against snapshot 05), plot.dart.companion.diff and message.txt. What it does: KkWidgetFoot gets `weight` (default FontWeight.w400, used for its text style and handed to its keys through a private inherited widget), KkWidgetFrame gets `footerWeight` (default w400, passed to its foot), KkWidgetKey's label takes the weight of the foot it is in and stays 500 outside a foot (the legend row of the category bar). Companion in lib/src/charts/plot.dart, KkChartFrame.build: add `footerWeight: FontWeight.w500,` to the KkWidgetFrame(...) call and write `KkWidgetFoot(weight: FontWeight.w500, children: keys)`. Both must land together. Checked in a private copy: with both, all tests pass except three goldens that change on purpose (diagram_sheet, diagram_sheet_alert, app_diagram of test/example/app_golden_test.dart: only the 16px-high key labels in the feet); without the plot.dart lines, charts_sheet, charts_sheet_alert, hover_bar, hover_donut, hover_heat and hover_time_series change as well, which is a regression. Open question: KkRadar, KkTrace and KkWaterfall also go through KkChartFrame, though in the stylesheet their foot is .kk-wgt-foot (400); the companion keeps them at 500 as today.\n\nTRANSIENT STATES OF THE SHARED TREE (in case another group reports odd failures): about 13:46 UTC text.dart was at its pre-fix version for some 15 seconds (to see the new tests fail without the fix); from 14:10:40 to 14:15:29 UTC frame.dart carried the finding-132 change, so chart and diagram golden runs in that window failed (charts_sheet, hover, diagram_sheet). I deleted the 32 failure images my own run wrote to test/charts/failures and test/diagram/failures; those tests pass again.\n\nFORMATTING: text.dart and frame.dart were not in `dart format --line-length 120` form before this round (the formatter rewraps the KkTate constructor; frame.dart had a line of more than 120 columns, now gone). I formatted only the lines I wrote; running the formatter on the whole of text.dart would touch that constructor.\n\nSEEN WHILE WORKING, NOT CHANGED (outside the findings or outside my files):\n- KkTate sets every glyph 0.056 em lower than a browser's vertical line does: the cell centres the face's hhea ascent and descent (1160/-288, 1151/-286) and not the 880/-120 em square that the vertical origin of both fonts uses (measured: at 80 px the ink of 警 starts 8 px below the cell top instead of 3.4). That is 0.8 px at the 14 px spine and 1.2 px at a 22 px stem, and the last glyph reaches that far below the widget's box. Correcting it would move every vertical glyph in the hud and layout goldens.\n- lib/src/charts/category_bar.dart lines 135-152 has the pattern of finding 130: a KkSpacer between the title row and the meta in a row with gap 12, so the two are never closer than 24 px (.kk-catbar__head is space-between with gap 12). Read, not tested. Other KkSpacer-in-a-gapped-row sites (field.dart:47, stat.dart:198, progress.dart:171, slider.dart:434, date_picker.dart:337, carousel.dart:409, consensus.dart:228, command_bar.dart:249, toolbar.dart:56) were not checked against the CSS.\n- Nothing else in lib/ mixes in RelayoutWhenSystemFontsChangeMixin; text drawn on a canvas by charts and diagrams may show the same late-font staleness as finding 129. Not verified.\n- KkChartFrame builds its semantics label from cjk/en with a null test only, so cjk: '' gives a label with a leading space (plot.dart).\n\nMEMORY: the memory index was empty; nothing in this report comes from memory. Possibly worth keeping (all learned in this session): both bundled display fonts carry the OpenType `vert` and `vrt2` features and the engine honours FontFeature.enable('vert') in horizontal paragraphs, later features in the list overriding earlier ones (from parsing fonts/ZenOldMincho-Black.ttf and fonts/NotoSerifKR-Black.ttf and from pixel probes); a private copy of lib, test, example/lib and .dart_tool/package_config.json with fonts linked runs `flutter test --no-pub` and makes it possible to say which golden changes belong to which change while other agents edit the tree (33 golden pictures render in about a minute)."
+ },
+ "wf_8b33d8cd-073|fix:ctl-choice": {
+  "verdicts": [
+   {
+    "id": 237,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "01",
+    "changedFiles": [
+     "lib/src/controls/chip.dart",
+     "test/controls/selection_test.dart"
+    ],
+    "regressionTests": [
+     "test/controls/selection_test.dart: KkChip input: a label too long for the space gives way and the remove button stays in the chip",
+     "test/controls/selection_test.dart: KkChip a label that fits keeps its own width, whatever the room"
+    ],
+    "reasoning": "Reproduced: in a 200px KkWrap the chip was 0..200 and the remove button lay at x=237..257, outside the chip's box, unpainted and unreachable by pointer. The label was a rigid child of a shrink-wrapped, hard-clipped KkRow. Fix as suggested, and as KkOptionLabel already does: the label is now KkFlexible with TextOverflow.ellipsis, so it gives way and the button keeps its place 5px from the chip's end. It applies to all four variants (one shared line). In an unbounded or sufficient width the flexible child keeps its natural width, so chips that fit are pixel-identical (sheet and app goldens unchanged; second test pins it). Residual: a cjk word that alone is wider than the chip still pushes the button out (the cjk word stays rigid, as in KkOptionLabel)."
+   },
+   {
+    "id": 238,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "02",
+    "changedFiles": [
+     "lib/src/controls/radio.dart",
+     "lib/src/controls/segmented.dart",
+     "test/controls/selection_test.dart"
+    ],
+    "regressionTests": [
+     "test/controls/selection_test.dart: KkSegmented, single the keys bring the segment they move to into view, with its focus ring",
+     "test/controls/selection_test.dart: KkSegmented, multi the keys bring the segment the focus moves to into view",
+     "test/controls/selection_test.dart: KkRadioGroup the keys bring the option they choose into view, with its focus ring"
+    ],
+    "reasoning": "Reproduced both cases (radio option chosen at y=144..160 in a 120px view; segment 5 at x=346 in a 160px view). Flutter's own RadioGroup also only calls requestFocus, but Tab traversal reveals its target and a browser scrolls a focused element into view, so the keyboard user here changed a value they could not see. Fix: after requestFocus both _onKey handlers call a private _reveal that uses RenderObject.showOnScreen on the target with a rect grown by the focus ring's reach (2px gap + stroke2), jump without animation. I did not take the reviewer's direction-dependent keepVisibleAtEnd/Start: it misses the wrap-around and a view the user scrolled away from the focus. showOnScreen moves a view only as far as needed whichever edge the target is beyond, handles nested views, leaves views alone whose physics forbid implicit scrolling, and (unlike a bare ensureVisible on the node) leaves the frame's 1px border and the ring's side lines in view, so Home/End rest at offset 0/max. The ring offset literal 2 became a shared private constant in both files (no visual change)."
+   },
+   {
+    "id": 239,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "03",
+    "changedFiles": [
+     "lib/src/controls/segmented.dart",
+     "test/controls/selection_test.dart"
+    ],
+    "regressionTests": [
+     "test/controls/selection_test.dart: KkSegmented, single the focus ring follows the keyboard and goes when a pointer is pressed",
+     "test/controls/selection_test.dart: KkSegmented, single a pinned focus state rings the tab stop",
+     "test/controls/selection_test.dart: KkSegmented, multi a segment that is removed with the focus does not leave its ring behind"
+    ],
+    "reasoning": "Both symptoms reproduced: after Tab + ArrowRight a mouse press on another segment left the ring around the old one, and a multi control shrunk from 3 to 2 segments while the third was focused drew the ring again when it grew back to 3. Cause: the State kept its own _ring from highlightMode alone plus node listeners. _KkFocusVisibility is private to pressable.dart (not mine to edit), so I took the other route: the private state, the highlight-mode listener and the node listeners are gone. Each segment's builder wraps its box in a private _SegmentCell render object that carries KkStates.focused as the pressable reports it (raw, so a pinned KkStateOverride still rings only the tab stop, computed in build as before), and the overlay looks the flag up through the existing GlobalKeys when it paints. Nothing is stored that can go stale, so the second symptom is structurally gone. The cell marks the overlay for paint explicitly when the flag changes. The regression test checks what would be painted and, by reading pixels of a RepaintBoundary, that it really is repainted (a mutant without the markNeedsPaint fails it). Pinned FOCUS specimen on the sheet is pixel-identical. Consequence: like every other control, a disabled segment that has the focus (directional navigation) shows no ring, because KkPressable reports focused only while interactive."
+   },
+   {
+    "id": 240,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "04",
+    "changedFiles": [
+     "lib/src/controls/segmented.dart",
+     "lib/src/controls/radio.dart",
+     "test/controls/selection_test.dart"
+    ],
+    "regressionTests": [
+     "test/controls/selection_test.dart: KkSegmented, single keys pressed with Alt, Ctrl or Meta held are left to the app",
+     "test/controls/selection_test.dart: KkRadioGroup keys pressed with Alt, Ctrl or Meta held are left to the app"
+    ],
+    "reasoning": "Reproduced: an app-level Alt+Left shortcut never ran while a segment or radio option had the focus; the chord moved the selection and was reported handled. Fix as suggested, in the house form already used by menu.dart and select.dart: both _onKey handlers return KeyEventResult.ignored while HardwareKeyboard reports Alt, Ctrl or Meta pressed. Shift is deliberately not included: Chrome's radio group ignores arrows only with ctrl/meta/alt, so Shift+arrow keeps moving as before (Flutter's RadioGroup, built on SingleActivator, would also ignore Shift; I followed the web). Class docs of both widgets now state the keys (arrows, Home, End) and the modifier rule."
+   },
+   {
+    "id": 241,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "05",
+    "changedFiles": [
+     "lib/src/controls/segmented.dart",
+     "test/controls/selection_test.dart"
+    ],
+    "regressionTests": [
+     "test/controls/selection_test.dart: KkSegmented, single segments that need more width than there is give way and stay in the frame",
+     "test/controls/selection_test.dart: KkSegmented, single only the widest segments give way, and none when there is room",
+     "test/controls/selection_test.dart: KkSegmented, single expand: the shares stay equal when the labels need more, and the labels give way"
+    ],
+    "reasoning": "Reproduced: in a 300px box the frame was 0..300, the fourth segment lay at x=313.8..412.7 and a tap on it did nothing. A clip alone (the reviewer's minimum) would hide the segments but leave them unreachable, in one locale only when labels are translated, so I took the 'better' option: the content gives way. In CSS the control simply overflows with its frame; Flutter cannot, and shrink-to-fit is what keeps every segment operable (it is also what the family does elsewhere: KkOptionLabel, chips). KkFlex cannot shrink rigid children or redistribute, so the outer KkRow is replaced by a private _SegmentRow render object: natural widths when they fit (same arithmetic as before: sheet and app goldens are pixel-identical), equal tight shares with expand (KkExpanded wrappers no longer needed), and when the segments need more than there is the widest give way first (they are held to the largest width that lets all fit; a short segment keeps its width). The segment label is now KkFlexible with an ellipsis, so the label is what shrinks. A 0.01px slack keeps a parent that is exactly as wide as the control from costing a label a letter (checked under IntrinsicWidth, shrink-wrap parents, KkWrap, horizontal KkScroll). Dry layout, dry baseline and intrinsics share the layout code and pass the framework's self-checks (testChecked), also for 0..3px boxes and 0/1/4 segments. Side effect: with expand, a label too long for its share now ends in an ellipsis instead of being cut mid-glyph. Residual: below about 55px per bilingual segment the CJK word itself is clipped."
+   },
+   {
+    "id": 242,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "06",
+    "changedFiles": [
+     "lib/src/controls/chip.dart",
+     "test/controls/selection_test.dart"
+    ],
+    "regressionTests": [
+     "test/controls/selection_test.dart: KkChip a semantic label is read instead of the words of the chip"
+    ],
+    "reasoning": "Reproduced: KkChip(label: 'add note', semanticLabel: 'Add a note') had the label 'Add a note\\nADD NOTE'; every other control replaces the text. excludeSemantics on the KkPressable cannot be used for an input chip that also has onPressed (it would swallow the Remove button), so one mechanism serves all variants: when semanticLabel is given, the cjk word and the label are wrapped in ExcludeSemantics inside the body; the remove button is outside of it and keeps its own node and removeLabel. Chips without a semantic label are built exactly as before. semanticLabel got its doc comment. Note for the example: the log screen's filter chips pass semanticLabel 'Show X lines', so their count is no longer read out with it."
+   },
+   {
+    "id": 243,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "07",
+    "changedFiles": [
+     "lib/src/controls/switch.dart",
+     "test/controls/selection_test.dart"
+    ],
+    "regressionTests": [
+     "test/controls/selection_test.dart: KkSwitch accessibility is told the label and the state, not the words in the cells"
+    ],
+    "reasoning": "Reproduced: KkSwitch(value: true, label: 'aux power', cjk: '補助電源') had the label 'OFF\\nON\\n補助電源\\nAUX POWER'. Both words are always shown, so they say nothing about the state, which the toggled flag already carries. Fix as suggested: the track (the box with the two cells) is wrapped in ExcludeSemantics inside the focus ring; label and flags are unchanged, hit testing and pixels too. A bare switch now has an empty name instead of 'OFF ON', so it needs a semanticLabel like a bare checkbox (the sheet's bare specimen has one). I did not add the current word as a semantics value: that would be a new decision and would read 'on' twice with the default words."
+   },
+   {
+    "id": 244,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "08",
+    "changedFiles": [
+     "lib/src/controls/radio.dart",
+     "test/controls/selection_test.dart"
+    ],
+    "regressionTests": [
+     "test/controls/selection_test.dart: KkRadioGroup the mark: a chosen option keeps its signal outline when it is disabled",
+     "test/controls/selection_test.dart: KkRadioGroup the mark: a hovered option is outlined in signal, unless it is disabled"
+    ],
+    "reasoning": "Checked the cascade in bundle.css: '.kk-radio__input:checked + .kk-radio__mark .kk-radio__edge' is (0,4,0), '.kk-radio__opt.is-disabled .kk-radio__edge' is (0,3,0), and ':hover' (0,3,0) comes before the disabled rule. So a browser draws a disabled chosen option with a signal hexagon around the signal dot (the dot has no disabled rule at all), a disabled unchosen one in offline even when hovered. Flutter drew an offline hexagon around a signal dot, a mix a browser never shows. Fixed as suggested: edge = chosen ? signal : (!live ? offline : (hovered ? signal : inkFaint)), with a comment naming the rule order and a line in the class doc. This is a judgement call the integrator may want to reverse: checkbox and switch have explicit disabled+checked rules that turn them offline and the radio has none, which may be an oversight in the CSS. If the team prefers 'a disabled control must not look live' (as decided for KkPlate), drop this snapshot and document it as a decided difference; nothing later depends on it."
+   },
+   {
+    "id": 245,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "09",
+    "changedFiles": [
+     "lib/src/controls/switch.dart",
+     "test/controls/selection_test.dart"
+    ],
+    "regressionTests": [
+     "test/controls/selection_test.dart: KkSwitch the words in the cells are set in capitals, like every Latin label"
+    ],
+    "reasoning": "Confirmed in bundle.css: '.kk-check, .kk-radio__opt, .kk-switch' sets text-transform: uppercase and '.kk-switch__off, .kk-switch__on' only replace font, tracking and colour, so the inherited transform makes the cell words capitals. KkText.num does not upper-case; offLabel 'safe' was drawn as typed. Fix as suggested: the cell draws word.toUpperCase(), and the doc comments of offLabel and onLabel say so. The defaults and the only custom use (the sheet's SAFE / ARMED) were typed in capitals already, so no pixels change; CJK words are unaffected."
+   }
+  ],
+  "goldensAffected": [
+   {
+    "golden": "test/controls/goldens/controls_sheet.png",
+    "why": "On purpose, from snapshot 08 (finding 244) only: in C-06 the DISABLED GROUP radio specimen, the hexagon of the chosen option BUS A is now signal instead of offline. 349 px differ, all inside logical x 921..934.5, y 1667.5..1683. Every other fix of this group leaves the sheet pixel-identical (checked by diffing the test image against the golden after each fix)."
+   },
+   {
+    "golden": "test/controls/goldens/controls_sheet_alert.png",
+    "why": "The same specimen in the alert theme: 350 px differ in the same rectangle (logical x 921..934.5, y 1667.5..1683), from snapshot 08 only."
+   }
+  ],
+  "testsRun": "Whole suite, run once (before a last test-only edit, see notes):\n`flutter test test/foundation test/foundation_sheet_test.dart test/layout test/controls test/hud test/charts test/inputs test/shell test/diagram test/table test/example test/readme_test.dart test/example_keikai_only_test.dart`\n-> `07:39 +2453 -9: Some tests failed.`\nThe 9 failures: (mine, on purpose) controls_sheet_test.dart 'controls sheet, standby' and 'controls sheet, alert' (349 / 350 px). (Not from this group, files other agents were editing during the run) hud_sheet_test.dart 'hud sheet, standby' and 'hud sheet, alert' (1597 px), layout_sheet_test.dart 'layout sheet' and 'layout sheet, alert theme', split_test.dart 'layout a minimum between two pixels stops the divider on the next pixel inside it' and 'layout without a main-axis limit the divider is on the first pixel after the first pane', app_golden_test.dart 'procedure at 1440 x 900' (4734 px, six bands in the KkSequence step rows at x 818..865).\n\nThen, after the last edit:\n`flutter test test/controls test/example test/table` -> `02:58 +604 -3: Some tests failed.` (the two controls sheet goldens and app_procedure)\n`flutter test test/controls` -> `00:17 +218 -2: Some tests failed.` (only the two controls sheet goldens, 349 / 350 px)\n`flutter test test/controls/selection_test.dart` -> `00:04 +62: All tests passed!`\n`dart analyze lib/src/controls/segmented.dart lib/src/controls/chip.dart lib/src/controls/checkbox.dart lib/src/controls/radio.dart lib/src/controls/switch.dart lib/src/controls/option_label.dart test/controls/selection_test.dart` -> `No issues found!`\n`dart format --line-length 120 --output=none --set-exit-if-changed <the five edited files>` -> `Formatted 5 files (0 changed)`\n\nEach snapshot was also replayed in a private copy of the package (snapshots 01..k applied over the pre-round control files, `dart analyze` + `flutter test --no-pub test/controls/selection_test.dart`): 01 `+46`, 02 `+49`, 03 `+52`, 04 `+54`, 05 `+57`, 06 `+58`, 07 `+59`, 08 `+61`, 09 `+62`, each `All tests passed!` and `No issues found!`.",
+  "notes": "Snapshots 01..09 are in /tmp/claude-0/-home-user/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad/fixes/ctl-choice/ in the order of the findings (237..245), cumulative, each with message.txt. Files touched: /home/user/keikai/lib/src/controls/segmented.dart, chip.dart, radio.dart, switch.dart and /home/user/keikai/test/controls/selection_test.dart. checkbox.dart and option_label.dart are unchanged. No edits outside the listed files; no existing test was weakened or changed. The scratch directory test/_review/fix-ctl-choice is deleted.\n\nOrder of events to know: the whole suite ran once after snapshot 09. Afterwards I changed one step of one test (the last step of 'the focus ring follows the keyboard and goes when a pointer is pressed') so that it no longer depends on where a mouse click leaves the focus, patched the same lines into the copies of snapshots 03..09, and re-verified every snapshot by replay. No source file changed after the full run.\n\nFailures in the full run that are not from this group (7): hud_sheet x2, layout_sheet x2, split_test x2, app_golden 'procedure'. During the run other agents were writing lib/src/hud/hex_matrix.dart, sequence.dart, data_log.dart, lib/src/layout/split.dart (it did not even compile for a moment: 'hasMainLimit'), screen.dart and lib/src/widgets/frame.dart. None of those sheets or the procedure screen contains a selection control.\n\nBehaviour and API changes the integrator should know:\n- KkSegmented is no longer laid out by KkRow/KkExpanded but by a private row (_SegmentRow). A control that does not fit shrinks its widest segments and ellipsizes their labels instead of overflowing; the class doc says so and points to a horizontal KkScroll for keeping labels whole. The example's wrappers (example/lib/screens/settings_screen.dart:181, log_screen.dart) are therefore no longer needed for reachability, only for whole labels; I left them.\n- KkSegmented's focus ring now comes from KkPressable's KkStates.focused. If pressable.dart changes what 'focused' means, the segmented control follows without further work.\n- KkChip.semanticLabel now replaces the visible words (it used to be added to them). example/lib/screens/log_screen.dart:187-191 passes 'Show X lines': the count in the chip is no longer read; put it into the semantic label if it should be.\n- KkSwitch: offLabel/onLabel are upper-cased; the two cell words are no longer part of the accessible name, so a bare switch needs a semanticLabel.\n- KkSegmented / KkRadioGroup: arrows, Home and End are ignored while Alt, Ctrl or Meta is held; Shift still moves (browser parity).\n- Finding 244 follows the browser's cascade and changes the two controls sheet goldens; it is the one decision I would expect a second opinion on (see its verdict). Dropping snapshot 08 is safe: nothing later depends on it, only its two tests go with it.\n\nOpen observations, not fixed because they are outside these files or outside the findings:\n- KkPressable does not take the focus on a pointer press. In a KkSegmented or KkRadioGroup the roving focus can therefore stay on another segment than the one just clicked, and the next arrow key moves from the stale one (click 1H while 7D has the focus, press ArrowLeft: the selection goes to 6H). A browser focuses the clicked button. This belongs to lib/src/widgets/pressable.dart.\n- In a horizontal KkScroll that is exactly as tall as the control (the example's pattern) the upper and lower line of the focus ring are clipped by the scroll view, after Tab as well as after an arrow key. Padding inside the scroll view would show them; that is the example's layout, not the control.\n- A chip whose cjk word alone is wider than the chip still loses its remove button; only the Latin label gives way.\n\nNothing came from memory (the memory index was empty). Two things learned here that may be worth keeping, both from writing the tests: Paint.color returns single-precision components, so a painted colour must be compared with toARGB32() or isSameColorAs, never with == against a theme colour; and flutter_test's `paints..rect()` checks only the first drawRect call, so finding one rect among many needs `paints..everything(...)` or `..something(...)`."
+ },
+ "wf_8b33d8cd-073|fix:hud-matrix-log": {
+  "verdicts": [
+   {
+    "id": 210,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "01",
+    "changedFiles": [
+     "lib/src/hud/data_log.dart",
+     "test/hud/data_log_test.dart"
+    ],
+    "regressionTests": [
+     "test/hud/data_log_test.dart: a line that moves to another place in the list keeps its wipe",
+     "test/hud/data_log_test.dart: every line of a log that drops its oldest line settles, however fast lines arrive",
+     "test/hud/data_log_test.dart: a press that is down on a line when another line arrives still lands",
+     "test/hud/data_log_test.dart: equal lines each have a row of their own, whatever comes and goes around them"
+    ],
+    "reasoning": "Reproduced exactly as reported (EVENT 2 back to 0.0 when EVENT 3 arrives; every row of a capped log stuck at 0.6). SliverMultiBoxAdaptorElement.performRebuild only moves a child when the delegate's findIndexByKey returns an index, and ListView.builder had no findChildIndexCallback, so a row whose index changed was unmounted and inflated again. Fix: findChildIndexCallback over a key -> index map. That callback needs keys that no two rows share: with the reviewer's id-only map two equal id-less lines map two existing children to one index, and the framework then leaks an element (debug assertion 'child == null || indexOf(child) > index' in sliver_multi_box_adaptor.dart, reproduced). So each row's key is now the line's id, or a private _Repeat(id, n) for a line whose id n older lines share, counted from the oldest end so that a new line never renumbers the others. A press that is down when a line arrives now lands as well. The second half of the suggestion (freshness not tied to the row's lifetime) is the fix of 215."
+   },
+   {
+    "id": 211,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "duplicateOf": 210,
+    "snapshot": "02",
+    "changedFiles": [
+     "test/hud/data_log_test.dart"
+    ],
+    "regressionTests": [
+     "test/hud/data_log_test.dart: a line keeps the keyboard focus when lines arrive and the oldest go"
+    ],
+    "reasoning": "Real, same root cause as 210: the focused row was unmounted with its focus node, and the primary focus fell back to the route's scope (reproduced on the original source: 'same instance as FocusNode ... Actual: FocusScopeNode ... _ModalScopeState'). The fix of 210 (snapshot 01) is the fix; nothing more was needed in the source. Snapshot 02 holds only the regression test, which fails on the original data_log.dart and passes from 01 on: the same focus node, the ring, Enter and the next Tab stay with the line, newest-first and in a capped oldest-first log."
+   },
+   {
+    "id": 212,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "03",
+    "changedFiles": [
+     "lib/src/hud/data_log.dart",
+     "test/hud/data_log_test.dart"
+    ],
+    "regressionTests": [
+     "test/hud/data_log_test.dart: a log first shown with more lines than fit starts at its newest line and follows it",
+     "test/hud/data_log_test.dart: with autoScroll off a log starts at its first line and only follows once it is on and at the end",
+     "test/hud/data_log_test.dart: logs that share a controller each follow in their own view",
+     "test/hud/data_log_test.dart: maxHeight makes it scroll, and it follows new lines at the end (adjusted)",
+     "test/hud/data_log_test.dart: fills a fixed height and scrolls inside it (adjusted)"
+    ],
+    "reasoning": "Reproduced (first shown with 30 lines: offset 0.0, newest line never in view; with 2 lines it follows). It was the behaviour as written and as pinned by two tests, but it defeats autoScroll in the widget's main use, and whether a log followed depended on how many lines it had when mounted. The CSS only says overflow:auto, so there is no design behaviour to contradict. Fix: the state keeps a flag 'held at the newest line' (true from the start). ScrollUpdateNotifications of the log's own list set it from where the reader leaves the view; a ScrollMetricsNotification (sent after any layout that changed the extents, the first one included) brings a held view to the newest end, and marks a view that is at that end as held. So the log starts at its newest line, follows lines, survives a change of its own size or row height, lets go when scrolled away by hand or by the controller, and takes up again at the end. reverse:true was rejected: it would hang a short list at the bottom of a fixed-height cell and invert the meaning of the controller's offset. The follow no longer reads controller.position, which threw when two views shared one controller. Two existing tests pinned the offset-0 start and were adjusted, both in the group's own test file."
+   },
+   {
+    "id": 213,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "04",
+    "changedFiles": [
+     "lib/src/hud/data_log.dart",
+     "test/hud/data_log_test.dart"
+    ],
+    "regressionTests": [
+     "test/hud/data_log_test.dart: a line that repeats an earlier one is a new line: it wipes in and the log follows it"
+    ],
+    "reasoning": "Real, three parts. (1) 'The two rows share one ValueKey': fixed in 01 (unique row keys). (2) 'The log stops following for good': the follow depended on a line having been detected as added; since 03 it depends only on the view being held at the newest end, so it was gone before this fix (the test still asserts it). (3) 'No row-in': still reproduced after 03 and fixed here. New lines are now found by the same key the rows have (id plus the number of older lines with that id) instead of by the id set, so a repeated line has a key that was not there, and the earlier equal lines keep theirs; counted from the oldest end, which matters for newestFirst (counted from index 0 the old line would have wiped instead of the new one; the test covers both orders). Limit, written into the doc of KkLogEntry.id: when a log drops an old line and gains an equal id-less one in the same update the count is unchanged and the arriving line passes for the dropped one; lines need ids for that. Note for whoever reads the test: the first version passed by accident on the old code, because AnimationController reports 'completed' one tick after the duration, so the id of the first line was still in _fresh after exactly 1s."
+   },
+   {
+    "id": 214,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "05",
+    "changedFiles": [
+     "lib/src/hud/data_log.dart",
+     "test/hud/data_log_test.dart"
+    ],
+    "regressionTests": [
+     "test/hud/data_log_test.dart: a list that its owner changes in place is read again each time the log is built"
+    ],
+    "reasoning": "Real. The 'no following' half was removed by 03 (the hold does not need the diff); the 'no row-in' half still reproduced (EVENT 10 shown 1.0 instead of 0). Fix: the state keeps what it read last (a copy of the lines, their keys and a key -> index map) and compares widget.entries with that in every didUpdateWidget, whatever list object it is. The identical() short cut became an allocation-free comparison of the lines (identity first, then ==), so a log that is rebuilt with the lines it already has still costs next to nothing; only a real change copies the list and rebuilds keys and map. Rows are built from the copy, not from the live list. That also removes a crash that the original code had: after the owner shortened its list in place, rows built lazily while scrolling indexed past its end (RangeError, reproduced on the state before this fix and covered by the test)."
+   },
+   {
+    "id": 215,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "06",
+    "changedFiles": [
+     "lib/src/hud/data_log.dart",
+     "test/hud/data_log_test.dart"
+    ],
+    "regressionTests": [
+     "test/hud/data_log_test.dart: the wipe of a line runs from the moment the line arrived, whenever its row is built"
+    ],
+    "reasoning": "Reproduced as reported (a line that arrived 60s ago out of view: shown 0.0 on a full signal-dim ground when scrolled to). In the CSS the animation belongs to the arrival (.kk-log__row.is-new runs when the row is added, in view or not), so of the two suggestions I took the second: the log stamps each new key with the frame time of its arrival (kkFrameTime, the package's shared clock), and a row computes its place in kk-row-in from clock minus arrival. A row built late, or again after scrolling away, shows what is left of the second and nothing once KkMotion.rowIn (scaled) has passed. No timers: stamps that are over are dropped at the next update, and a row with a stale stamp is at rest anyway. The row drives itself with a Ticker instead of KkOneShot (which can only start at 0 and whose file is outside this group) and is rebuilt once per step, not every frame. Motion off, or switched off mid-run, shows the final state at once (tested, with no frame left scheduled). The timings of the existing wipe test are unchanged."
+   },
+   {
+    "id": 217,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "07",
+    "changedFiles": [
+     "lib/src/hud/hex_matrix.dart",
+     "test/hud/hex_matrix_test.dart"
+    ],
+    "regressionTests": [
+     "test/hud/hex_matrix_test.dart: Tab goes through the cells in the order of the list, row by row",
+     "test/hud/hex_matrix_test.dart: a screen reader goes through the cells in the order of the list"
+    ],
+    "reasoning": "Reproduced: Tab order [N-00, N-03, N-01, ...] for 3 columns, N-00, N-04, N-01 for 4, N-00, N-06, N-01 for 6 (the example's 6 x 2 matrix), and a control beside the matrix landed between its cells; semantics order wrong from three rows on. Fix as suggested, with two additions. Focus: a FocusTraversalGroup with an OrderedTraversalPolicy that a small private StatefulWidget keeps alive (a policy made in build would be replaced on every rebuild and lose its arrow-key history; KkHexMatrix itself stays a StatelessWidget), and NumericFocusOrder(index) per pressable cell. Semantics: OrdinalSortKey(index) per cell, plus a Semantics(container, explicitChildNodes) around the matrix, because sort keys only order runs of siblings that are adjacent in the default geometric order: without a node of its own anything beside the matrix could split the run. KkPressable has no sortKey parameter and its file is outside this group, so a pressable cell is wrapped in MergeSemantics(Semantics(sortKey)) to put the key on the button's node instead of on an empty node around it; checked that the merged node carries label, button, tap, focusable/focused and the key, and that a semantics tap reaches onCellTap. No pixels change."
+   },
+   {
+    "id": 216,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "08",
+    "changedFiles": [
+     "lib/src/hud/data_log.dart",
+     "test/hud/data_log_test.dart"
+    ],
+    "regressionTests": [
+     "test/hud/data_log_test.dart: the ground of a new line keeps the signal colour while it clears"
+    ],
+    "reasoning": "Real. kk-row-in animates background-color from signal-dim to the row's own background and CSS interpolates colours premultiplied, so over a clear row only the alpha drops; Color.lerp towards Color(0x00000000) also scales red, green and blue (measured rgb(53, 29, 13) at 600ms where a browser paints rgba(66, 36, 16, 0.8)). Fix: the ground is kkMix(signalDim, wash, base), the package's premultiplied color-mix. It equals the old lerp for the opaque grounds (hover bg-300, critical alert-deep) and stays right for a translucent one, which the reviewer's two-branch version would not. The test pins the browser values from the finding at 500/600/800/900ms, the hovered row (rgb(59, 35, 21) at 600ms) and the critical row. This depends on kkMix mixing premultiplied, which is fix 02 of the tokens-colors group in lib/src/foundation/colors.dart: see the notes."
+   },
+   {
+    "id": 218,
+    "real": true,
+    "fixed": true,
+    "alreadyFixed": false,
+    "snapshot": "09",
+    "changedFiles": [
+     "lib/src/hud/sequence.dart",
+     "test/hud/sequence_test.dart"
+    ],
+    "regressionTests": [
+     "test/hud/sequence_test.dart: a step keeps the columns of its state word and its time, and their gaps, when they are empty"
+    ],
+    "reasoning": "Real. .kk-seq__step is a grid of 22 / 16 / minmax(0,1fr) / auto / auto with column-gap 12px, and an auto track without an item is 0 wide but keeps its gutters. Measured in Flutter at 520px: a step with a state word and no time had the word ending at 507 (12px from the row's inner edge, web 24), and a step with neither had its title column ending at 507 (web 36 from the edge). Fix: the state word and the time are always children of the row, a zero-size box when empty, so every row has four gaps; the row with both is unchanged and still matches the browser within 0.1px. For a step with a time and no state word the time stays in its own column at the right edge. The CSS cannot settle that case (it depends on whether the web component omits the empty element); fixed columns keep the times of all rows aligned. This moves pixels in three goldens, on purpose."
+   }
+  ],
+  "goldensAffected": [
+   {
+    "golden": "test/hud/goldens/hud_sheet.png",
+    "why": "Fix 09 (KkSequence columns): the state words SKIPPED and PENDING of the two steps without a time move 12px to the left. 1597px differ, all of them in those two rows (2x rows 4184-4196 and 4276-4288, columns 1308-1403); nothing else on the sheet changes."
+   },
+   {
+    "golden": "test/hud/goldens/hud_sheet_alert.png",
+    "why": "Same as hud_sheet.png in the alert theme: the same two state words, 1597px."
+   },
+   {
+    "golden": "test/example/goldens/app_procedure.png",
+    "why": "Fix 09: the state word PENDING of the six steps without a time on the procedure screen moves 12px to the left. 4734px differ, six equal regions of 789px, one per step."
+   }
+  ],
+  "testsRun": "1) Whole suite, once, on the final code: `flutter test test/foundation test/foundation_sheet_test.dart test/layout test/controls test/hud test/charts test/inputs test/shell test/diagram test/table test/example test/readme_test.dart test/example_keikai_only_test.dart` -> `05:34 +2463 -7: Some tests failed.` The 7 are all golden comparisons: hud_sheet.png, hud_sheet_alert.png, app_procedure.png (this group, on purpose, see goldensAffected) and layout_sheet.png, layout_sheet_alert.png, controls_sheet.png, controls_sheet_alert.png (not this group: those sheets use none of the three widgets; another agent was editing lib/src/layout/split.dart and the controls at that time).\n2) Last: `flutter test test/hud test/example` -> `02:18 +419 -3: Some tests failed.` (only hud_sheet.png 0.01% 1597px, hud_sheet_alert.png 0.01% 1597px, app_procedure.png 0.09% 4734px).\n3) Last: `flutter test test/hud/data_log_test.dart test/hud/hex_matrix_test.dart test/hud/sequence_test.dart` -> `00:05 +43: All tests passed!`\n4) `dart analyze lib/src/hud/data_log.dart lib/src/hud/hex_matrix.dart lib/src/hud/sequence.dart test/hud/data_log_test.dart test/hud/hex_matrix_test.dart test/hud/sequence_test.dart` -> `No issues found!`; `dart format --line-length 120 -o none --set-exit-if-changed` on the same six files -> `Formatted 6 files (0 changed)`.\n5) Each data-log snapshot state (01, 02, 03, 04, 05, 06, 08) was put into the tree on its own and checked: format stable, `No issues found!`, data_log_test passing (+16, +17, +20, +21, +22, +23, +24). The final test files run against the original three sources fail in 16 tests (13 data log, 2 hex matrix, 1 sequence).",
+  "notes": "Snapshots: /tmp/claude-0/-home-user/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad/fixes/hud-matrix-log/01 to 09, in finding order (210, 211, 212, 213, 214, 215, 217, 216, 218). 02 is a test-only commit. Only the six listed files were edited; the scratch directory test/_review/fix-hud-matrix-log is deleted. The tree equals the last snapshot of each file.\n\nDependency between groups: 08 (finding 216) calls kkMix and relies on it mixing premultiplied, which is tokens-colors fix 02 (lib/src/foundation/colors.dart, already in the tree). Commit that one first, or the test 'the ground of a new line keeps the signal colour while it clears' fails at 08. If tokens-colors/02 is not taken, replace the line in _LogRowState._row by `base.a == 0 ? kkFade(c.signalDim, wash) : Color.lerp(base, c.signalDim, wash)!`.\n\nSnapshots 03 to 08 were amended once after 09 was taken: a view that a layout leaves at the newest end counts as held again (a reader had scrolled away, then the list got short enough for its end to come into view; the original code followed there and my first version of 03 did not). The amendment is the same small edit in each; every state was run again afterwards (see testsRun 5).\n\nBehaviour changes to know about:\n- KkDataLog with autoScroll (the default) now starts at its newest line. Two tests in test/hud/data_log_test.dart pinned the start at offset 0 and were adjusted ('maxHeight makes it scroll, and it follows new lines at the end', 'fills a fixed height and scrolls inside it'). No test outside the group's list was touched, and test/example passes unchanged apart from the golden. CHANGELOG.md is outside my files; it may want a line for this.\n- The jump to the newest end is made when the scroll position reports new metrics, which is after the frame. So the view moves one frame after the layout that moved the end, as the follow always did, and that now includes the first frame of a log shown with a backlog: with boot: false or motion off, one frame shows the top of the list (with the boot wipe nothing is visible in that frame). The scrollbar thumb shows for its 0.9s after that jump as after any scroll. Doing it inside the first layout would need a scroll position class of the log's own, which a user-supplied controller cannot be given; I left it.\n- KkLogEntry.id: equal id-less lines are now separate lines (told apart by age). The doc states the one limit (a capped log that drops and gains an equal id-less line in one update).\n- KkHexMatrix now has a semantics node of its own, and a pressable cell is one merged node. A test that reads `tester.getSemantics(cell).label` gets '' for such a cell and should use `getSemanticsData().label`; find.bySemanticsLabel works as before. If KkPressable gets a sortKey parameter, the MergeSemantics wrapper can go.\n\nFixed in passing, with tests: two logs on one ScrollController (the old follow read controller.position and threw); RangeError when the owner shortened its list in place and rows were built lazily before the next build.\n\nNot fixed, observed: a ListView.builder whose item count grows while none of its built rows changes is not laid out again, so position.maxScrollExtent (and the scrollbar thumb) stay stale until the next layout or scroll. That is the '676.0 after forty lines' in finding 212. It is framework behaviour; the hold copes with it (a jump to the stale end counts as the newest end and the next layout brings the view to the real one).\n\nFormatting: `dart format --line-length 120` reflows some untouched lines in files that had not been formatted with this SDK yet (hex_matrix.dart, sequence.dart, the three test files), so the diffs carry that noise. In sequence.dart the reflow split `if (tap == null) return ...;` over lines, and it needed braces to keep the analyzer clean.\n\nGoldens: someone rewrote test/hud/goldens and test/example/goldens at 13:32 UTC during this work; before that they failed from other groups' changes. The three listed in goldensAffected are the only ones this group changes; 01 to 08 change no golden.\n\nMemory: the index was empty, and nothing from memory was used."
  }
 }

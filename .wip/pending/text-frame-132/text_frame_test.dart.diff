@@ -1,0 +1,157 @@
+--- /tmp/claude-0/-home-user/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad/fixes/text-frame/05/test/foundation/text_frame_test.dart	2026-11-30 14:02:54.865457353 +0000
++++ test/foundation/text_frame_test.dart	2026-11-30 14:10:08.441771962 +0000
+@@ -47,6 +47,26 @@
+   return Rect.fromLTRB(left.toDouble(), top.toDouble(), right + 1.0, bottom + 1.0);
+ }
+ 
++/// How much the repaint boundary [_shot] painted inside [area]: the sum of the coverage of its pixels.
++Future<int> _inkWeight(WidgetTester tester, Rect area) async {
++  final RenderRepaintBoundary boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(_shot));
++  late ByteData bytes;
++  late int width;
++  await tester.runAsync(() async {
++    final ui.Image image = await boundary.toImage();
++    width = image.width;
++    bytes = (await image.toByteData())!;
++    image.dispose();
++  });
++  int sum = 0;
++  for (int y = area.top.floor(); y < area.bottom.ceil(); y++) {
++    for (int x = area.left.floor(); x < area.right.ceil(); x++) {
++      sum += bytes.getUint8((y * width + x) * 4 + 3);
++    }
++  }
++  return sum;
++}
++
+ /// A [RenderKkTate] with a style of the test's own.
+ class _RawTate extends LeafRenderObjectWidget {
+   const _RawTate(this.text, this.style);
+@@ -546,4 +566,127 @@
+       expect(tester.getRect(find.byKey(tail)).right, 300 - 1 - 12);
+     });
+   });
++
++  group('KkWidgetKey takes the weight of its foot', () {
++    const KkColors c = KkColors.standby;
++    const List<Widget> keys = <Widget>[
++      KkWidgetKey(label: 'ACTIVE', color: Color(0xFFE8660F)),
++      KkWidgetKey(label: 'OFFLINE', swatch: SizedBox(width: 12, height: 8)),
++      KkWidgetKey(label: 'BARE'),
++      KkWidgetKey(label: 'SHARE', color: Color(0xFF2F9BE0), box: true, value: '42'),
++      Text('note'),
++    ];
++
++    TextStyle styleOf(WidgetTester tester, String text) => tester.widget<Text>(find.text(text)).style!;
++    TextStyle around(WidgetTester tester, String text) => DefaultTextStyle.of(tester.element(find.text(text))).style;
++
++    testChecked('the foot of a HUD widget is 400, keys and notes alike', (WidgetTester tester) async {
++      // .kk-wgt-foot is `font: 400 11px/1` mono in dim ink, and .kk-wgt-key sets no font of its own.
++      await pumpKk(tester, const SizedBox(width: 400, child: KkWidgetFoot(children: keys)));
++      final TextStyle note = around(tester, 'note');
++      expect(note.fontFamily, 'packages/keikai/IBM Plex Mono');
++      expect(note.fontSize, 11);
++      expect(note.height, 1.0);
++      expect(note.fontWeight, FontWeight.w400);
++      expect(note.color, c.inkDim);
++      for (final String label in <String>['ACTIVE', 'OFFLINE', 'BARE', 'SHARE']) {
++        final TextStyle key = styleOf(tester, label);
++        expect(key.fontWeight, FontWeight.w400, reason: label);
++        expect(key.fontFamily, note.fontFamily, reason: label);
++        expect(key.fontSize, note.fontSize, reason: label);
++        expect(key.height, note.height, reason: label);
++        expect(key.color, note.color, reason: label);
++      }
++      // The value of a key stays what it was: heavier, in ink.
++      expect(styleOf(tester, '42').fontWeight, FontWeight.w600);
++      expect(styleOf(tester, '42').color, c.ink);
++      // 8 + 11 + 8 and the 1px line above.
++      expect(tester.getSize(find.byType(KkWidgetFoot)).height, 28);
++    });
++
++    testChecked('a foot of another weight sets its keys and notes in it', (WidgetTester tester) async {
++      // .kk-chart__legend is the same band at `font: 500 11px/1`.
++      await pumpKk(
++        tester,
++        const SizedBox(
++          width: 400,
++          child: KkWidgetFoot(weight: FontWeight.w500, children: keys),
++        ),
++      );
++      expect(around(tester, 'note').fontWeight, FontWeight.w500);
++      for (final String label in <String>['ACTIVE', 'OFFLINE', 'BARE', 'SHARE']) {
++        expect(styleOf(tester, label).fontWeight, FontWeight.w500, reason: label);
++      }
++      expect(styleOf(tester, '42').fontWeight, FontWeight.w600);
++      expect(tester.getSize(find.byType(KkWidgetFoot)).height, 28);
++    });
++
++    testChecked('KkWidgetFrame: the foot is 400 unless footerWeight says otherwise', (WidgetTester tester) async {
++      Future<void> pump({FontWeight? footerWeight}) => pumpKk(
++        tester,
++        SizedBox(
++          width: 400,
++          child: footerWeight == null
++              ? const KkWidgetFrame(cjk: '回線', boot: false, footer: keys, child: SizedBox(height: 20))
++              : KkWidgetFrame(
++                  cjk: '回線',
++                  boot: false,
++                  footer: keys,
++                  footerWeight: footerWeight,
++                  child: const SizedBox(height: 20),
++                ),
++        ),
++      );
++      await pump();
++      expect(styleOf(tester, 'ACTIVE').fontWeight, FontWeight.w400);
++      expect(around(tester, 'note').fontWeight, FontWeight.w400);
++      await pump(footerWeight: FontWeight.w500);
++      expect(styleOf(tester, 'ACTIVE').fontWeight, FontWeight.w500);
++      expect(styleOf(tester, 'BARE').fontWeight, FontWeight.w500);
++      expect(around(tester, 'note').fontWeight, FontWeight.w500);
++      // And back: the keys follow their foot.
++      await pump(footerWeight: FontWeight.w400);
++      expect(styleOf(tester, 'ACTIVE').fontWeight, FontWeight.w400);
++    });
++
++    testChecked('a key outside a foot is the key of a chart legend: 500', (WidgetTester tester) async {
++      // .kk-chart__legend and .kk-catbar__legend are `font: 500 11px/1`. A legend that is not a foot band (the
++      // row under a category bar) is made of keys alone.
++      await pumpKk(tester, const KkWrap(gap: 14, runGap: 4, children: keys));
++      expect(styleOf(tester, 'ACTIVE').fontWeight, FontWeight.w500);
++      expect(styleOf(tester, 'SHARE').fontWeight, FontWeight.w500);
++      expect(styleOf(tester, '42').fontWeight, FontWeight.w600);
++    });
++
++    testWidgets('in a foot the label is drawn in the regular face', (WidgetTester tester) async {
++      const String label = 'TERMINAL NODE HUB';
++      // The label on its own, in the regular and in the medium face.
++      final Map<FontWeight, int> ink = <FontWeight, int>{};
++      for (final FontWeight weight in <FontWeight>[FontWeight.w400, FontWeight.w500]) {
++        await pumpKk(
++          tester,
++          RepaintBoundary(
++            key: _shot,
++            child: KkText.num(label, size: 11, weight: weight, color: c.inkDim),
++          ),
++        );
++        ink[weight] = await _inkWeight(tester, Offset.zero & tester.getSize(find.byKey(_shot)));
++      }
++      expect(ink[FontWeight.w500], greaterThan(ink[FontWeight.w400]! * 1.05));
++
++      await pumpKk(
++        tester,
++        const RepaintBoundary(
++          key: _shot,
++          child: SizedBox(
++            width: 400,
++            child: KkWidgetFoot(children: <Widget>[KkWidgetKey(label: label)]),
++          ),
++        ),
++      );
++      final Rect text = tester.getRect(find.text(label));
++      expect(text.topLeft, const Offset(12, 9));
++      expect(await _inkWeight(tester, text), ink[FontWeight.w400]);
++    });
++  });
+ }

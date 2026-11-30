@@ -14,6 +14,9 @@ import 'option_label.dart';
 
 /// A two-cell switch that spells its state out: `OFF | ON`. The cell that is
 /// current is lit; nothing slides.
+///
+/// Both words are always shown, so they are left out of what a screen reader
+/// is told: it hears the label, and from the switch itself whether it is on.
 class KkSwitch extends StatelessWidget {
   const KkSwitch({
     super.key,
@@ -40,10 +43,10 @@ class KkSwitch extends StatelessWidget {
   /// A 漢字 or Hangul word shown before [label].
   final String? cjk;
 
-  /// The word in the left cell.
+  /// The word in the left cell; it is upper-cased.
   final String offLabel;
 
-  /// The word in the right cell.
+  /// The word in the right cell; it is upper-cased.
   final String onLabel;
   final bool enabled;
   final FocusNode? focusNode;
@@ -70,7 +73,11 @@ class KkSwitch extends StatelessWidget {
           shrinkWrap: true,
           main: KkMainAlign.center,
           clip: Clip.hardEdge,
-          children: <Widget>[KkText.num(word, size: 11, weight: FontWeight.w700, spacing: 0.06, color: ink)],
+          // The words are in the mono face, but capitals like the label
+          // beside them: the switch as a whole is set in upper case.
+          children: <Widget>[
+            KkText.num(word.toUpperCase(), size: 11, weight: FontWeight.w700, spacing: 0.06, color: ink),
+          ],
         ),
       );
     }
@@ -96,23 +103,27 @@ class KkSwitch extends StatelessWidget {
               visible: s.focused,
               offset: 2,
               width: m.stroke2,
-              child: KkBox(
-                height: 24,
-                decoration: KkDecoration(
-                  fill: c.bg100,
-                  edges: KkEdges.line(edge, width: m.stroke1),
-                ),
-                child: KkRow(
-                  shrinkWrap: true,
-                  cross: KkCrossAlign.stretch,
-                  children: <Widget>[
-                    cell(offLabel, fill: value ? null : c.bg300, ink: value ? c.inkFaint : c.ink),
-                    cell(
-                      onLabel,
-                      fill: value ? (live ? c.signal : c.offline) : null,
-                      ink: value ? c.onFill : c.inkFaint,
-                    ),
-                  ],
+              // The words of both cells would be read out as part of the
+              // name, whatever the state: "off on aux power, switch, on".
+              child: ExcludeSemantics(
+                child: KkBox(
+                  height: 24,
+                  decoration: KkDecoration(
+                    fill: c.bg100,
+                    edges: KkEdges.line(edge, width: m.stroke1),
+                  ),
+                  child: KkRow(
+                    shrinkWrap: true,
+                    cross: KkCrossAlign.stretch,
+                    children: <Widget>[
+                      cell(offLabel, fill: value ? null : c.bg300, ink: value ? c.inkFaint : c.ink),
+                      cell(
+                        onLabel,
+                        fill: value ? (live ? c.signal : c.offline) : null,
+                        ink: value ? c.onFill : c.inkFaint,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

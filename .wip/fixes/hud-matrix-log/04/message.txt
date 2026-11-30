@@ -1,0 +1,3 @@
+Take a KkDataLog line that repeats an earlier one for a new line
+
+New lines were found by their id alone, which without an id is the content of the line, so a line with the fields of an earlier one (two heartbeats in one second) did not wipe in. Lines are now compared by the key their rows have: the id and the number of older lines with the same id. A repeated line is new, and the lines before it stay what they were.

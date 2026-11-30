@@ -52,7 +52,8 @@ class KkHexCell {
 ///
 /// Each cell is a hexagon framed in its level's colour with the status icon,
 /// an id and a value. Critical cells are filled; offline cells are hatched.
-/// Rows interlock, every second row shifted by half a cell.
+/// Rows interlock, every second row shifted by half a cell. The Tab key and
+/// screen readers take the cells in the order of [cells], row by row.
 ///
 /// With [columns] null the matrix wraps to the width it is given. On entry
 /// the cells pop in one after another, 22ms apart.
@@ -99,22 +100,58 @@ class KkHexMatrix extends StatelessWidget {
     final KeikaiThemeData theme = KeikaiTheme.of(context);
     final double w = cellWidth ?? theme.metrics.pitchHex;
     final double h = w * 1.155;
-    return _HexLayout(
-      columns: columns,
-      cellWidth: w,
-      cellHeight: h,
-      gap: gap ?? theme.metrics.space1,
-      children: <Widget>[
-        for (int i = 0; i < cells.length; i++)
-          _HexCellView(
-            cell: cells[i],
-            index: i,
-            showGlyph: showGlyph,
-            entrance: entrance,
-            onTap: onCellTap,
-            onHover: onCellHover,
-          ),
-      ],
+    return _HexOrder(
+      child: _HexLayout(
+        columns: columns,
+        cellWidth: w,
+        cellHeight: h,
+        gap: gap ?? theme.metrics.space1,
+        children: <Widget>[
+          for (int i = 0; i < cells.length; i++)
+            _HexCellView(
+              cell: cells[i],
+              index: i,
+              showGlyph: showGlyph,
+              entrance: entrance,
+              onTap: onCellTap,
+              onHover: onCellHover,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Keeps the cells of a [KkHexMatrix] in the order of its list, for the Tab
+/// key and for a screen reader.
+///
+/// Left to themselves both go by geometry: boxes that overlap vertically are
+/// one row to them, taken from the left. Every row of a honeycomb reaches a
+/// quarter of a cell into the next one, so the cells of two rows would count
+/// as one row and be taken in zigzag, with whatever stands beside the matrix
+/// somewhere in between. Here the matrix is one group for the focus and one
+/// node for a screen reader, and inside it every cell says which place it
+/// has: see [_HexCellView].
+class _HexOrder extends StatefulWidget {
+  const _HexOrder({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_HexOrder> createState() => _HexOrderState();
+}
+
+class _HexOrderState extends State<_HexOrder> {
+  /// Kept for as long as the matrix lives: the policy remembers the way the
+  /// arrow keys came.
+  final OrderedTraversalPolicy _policy = OrderedTraversalPolicy();
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: FocusTraversalGroup(policy: _policy, child: widget.child),
     );
   }
 }
@@ -186,21 +223,35 @@ class _HexCellView extends StatelessWidget {
             ),
     );
 
-    final String label =
-        cell.semanticLabel ?? <String>[cell.id, ?value, ?level?.word].join(' ');
+    final String label = cell.semanticLabel ?? <String>[cell.id, ?value, ?level?.word].join(' ');
     final ValueChanged<KkHexCell>? tap = onTap;
+    // The place of the cell in the list is its place for the Tab key and for a screen reader: see [_HexOrder].
+    final OrdinalSortKey place = OrdinalSortKey(index.toDouble());
     Widget view;
-    if (tap != null && !cell.isVoid) {
-      view = KkPressable(
-        onPressed: () => tap(cell),
-        semanticLabel: label,
-        excludeSemantics: true,
-        builder: (BuildContext context, KkStates states) => plate(states.focused),
+    if (cell.isVoid) {
+      view = ExcludeSemantics(child: plate(false));
+    } else if (tap != null) {
+      // Merged, so that the place is on the node of the button and not on one around it.
+      view = MergeSemantics(
+        child: Semantics(
+          sortKey: place,
+          child: FocusTraversalOrder(
+            order: NumericFocusOrder(index.toDouble()),
+            child: KkPressable(
+              onPressed: () => tap(cell),
+              semanticLabel: label,
+              excludeSemantics: true,
+              builder: (BuildContext context, KkStates states) => plate(states.focused),
+            ),
+          ),
+        ),
       );
     } else {
-      view = cell.isVoid
-          ? ExcludeSemantics(child: plate(false))
-          : Semantics(label: label, child: ExcludeSemantics(child: plate(false)));
+      view = Semantics(
+        label: label,
+        sortKey: place,
+        child: ExcludeSemantics(child: plate(false)),
+      );
     }
     final ValueChanged<KkHexCell?>? hover = onHover;
     if (hover != null && !cell.isVoid) {
@@ -326,7 +377,9 @@ class _HexLayout extends MultiChildRenderObjectWidget {
 /// second row shifted right by half a cell, rows overlapping by a quarter of
 /// the cell height.
 class RenderKkHexMatrix extends RenderBox
-    with ContainerRenderObjectMixin<RenderBox, _HexParentData>, RenderBoxContainerDefaultsMixin<RenderBox, _HexParentData> {
+    with
+        ContainerRenderObjectMixin<RenderBox, _HexParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _HexParentData> {
   RenderKkHexMatrix({int? columns, double cellWidth = 64, double cellHeight = 73.92, double gap = 4})
     : _columns = columns,
       _cellWidth = cellWidth,
@@ -400,7 +453,8 @@ class RenderKkHexMatrix extends RenderBox
   }
 
   @override
-  double computeMinIntrinsicWidth(double height) => _sizeFor(childCount, _columnsFor(double.infinity, childCount)).width;
+  double computeMinIntrinsicWidth(double height) =>
+      _sizeFor(childCount, _columnsFor(double.infinity, childCount)).width;
 
   @override
   double computeMaxIntrinsicWidth(double height) => computeMinIntrinsicWidth(height);

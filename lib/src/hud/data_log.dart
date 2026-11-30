@@ -1,4 +1,5 @@
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../foundation/colors.dart';
@@ -21,8 +22,15 @@ import 'state_word.dart';
 class KkLogEntry {
   const KkLogEntry({this.id, required this.time, this.source = '', this.level, this.levelText, required this.message});
 
-  /// Identifies the entry when the list changes. Defaults to the entry's
-  /// content, so two entries with the same fields count as one.
+  /// Tells the line from the others when the list changes: a line whose id
+  /// was not in the list before is new.
+  ///
+  /// Without an id a line is known by its content. Lines with the same id, or
+  /// with the same content and no id, are told apart by their age: of two
+  /// such lines the older one is taken for the one that was there before.
+  /// That fits a log that grows at its newest end. Give every line an id of
+  /// its own when the log also drops old lines and equal lines can arrive,
+  /// or the line that arrives passes for the one that was dropped.
   final Object? id;
 
   /// The time as text, such as `14:02:31.004Z`.
@@ -53,11 +61,12 @@ class KkLogEntry {
 /// A running log in tabular mono: time, source, level, message.
 ///
 /// A critical line sits on the deep alert colour. A line that was not in the
-/// list before wipes in on a signal ground that then clears (1s). The log
-/// fills a grid cell and scrolls inside it; on its own it is as tall as its
-/// lines, up to [maxHeight]. It shows its newest line from the start and
-/// follows new lines as they arrive, until the reader scrolls away from that
-/// end of the list: see [autoScroll].
+/// list before wipes in on a signal ground that then clears (1s). That second
+/// starts when the line arrives, in view or not: a line that is scrolled to
+/// later shows what is left of it. The log fills a grid cell and scrolls
+/// inside it; on its own it is as tall as its lines, up to [maxHeight]. It
+/// shows its newest line from the start and follows new lines as they arrive,
+/// until the reader scrolls away from that end of the list: see [autoScroll].
 class KkDataLog extends StatefulWidget {
   const KkDataLog({
     super.key,
@@ -79,6 +88,10 @@ class KkDataLog extends StatefulWidget {
   });
 
   /// The lines, oldest first (or newest first with [newestFirst]).
+  ///
+  /// The list is read each time the log is built with it, so its owner can
+  /// keep one list, add to it and build again as well as pass a new list
+  /// every time.
   final List<KkLogEntry> entries;
 
   /// Column head labels, in order: time, source, level, message.
@@ -103,9 +116,10 @@ class KkDataLog extends StatefulWidget {
   final bool newestFirst;
 
   /// Keep the newest line in view. The log starts at the end of the list
-  /// that the newest line is at, and stays on it when lines arrive or the
-  /// view changes size. Scrolling away from that end lets go of it, by hand
-  /// or with the [controller]; scrolling back to it takes it up again.
+  /// that the newest line is at, and a view that is at that end stays on it
+  /// when lines arrive or the view changes size. Scrolling away from that end
+  /// lets go of it, by hand or with the [controller]; the log follows again
+  /// once the view is back at that end.
   ///
   /// With false the log starts at the top of the list and only moves when it
   /// is scrolled.
@@ -128,10 +142,23 @@ class KkDataLog extends StatefulWidget {
 
 class _KkDataLogState extends State<KkDataLog> {
   ScrollController? _own;
-  final Set<Object> _fresh = <Object>{};
+
+  /// The lines as they were when the log was last given its list, their keys (see [_keysOf]) and where the line
+  /// with each key is. The rows are built from these and new lines are found against them, not against
+  /// [KkDataLog.entries]: that may be one list which its owner adds to, and the widget before this one then
+  /// holds the very same lines.
+  List<KkLogEntry> _entries = const <KkLogEntry>[];
+  List<Object> _keys = const <Object>[];
+  Map<Object, int> _indexOf = const <Object, int>{};
+
+  /// The new lines by their keys, and when each of them arrived, on the clock of [kkFrameTime]. The wipe of a
+  /// line runs from that moment whether or not the line has a row: a row that is built later, or again, shows
+  /// what is left of the wipe, which is nothing once [KkMotion.rowIn] has passed.
+  final Map<Object, Duration> _fresh = <Object, Duration>{};
 
   /// Whether the view is held at the newest line. It is from the start, lets go when the reader scrolls away
-  /// from that end of the list, and holds on again when the view is back there.
+  /// from that end of the list, and holds on again when the view is back there, scrolled or because the list
+  /// got shorter.
   bool _held = true;
 
   ScrollController get _controller => widget.controller ?? (_own ??= ScrollController());
@@ -141,14 +168,14 @@ class _KkDataLogState extends State<KkDataLog> {
   /// A key for each of [entries] that no other line of the list has: the id of the line, and for a line whose
   /// id older lines have as well, a [_Repeat] of it.
   ///
-  /// The rows of the list are found by these keys, and the list must never hold two rows with one key. The
-  /// lines that share an id are counted from the oldest one, so that a new line leaves the keys of the others
-  /// as they are.
-  List<Object> _keysOf(List<KkLogEntry> entries) {
+  /// A line is known by its key from one list to the next, and the rows of the list are found by these keys:
+  /// the list must never hold two rows with one key. The lines that share an id are counted from the oldest
+  /// one, so that a new line leaves the keys of the others as they are and has a key that was not there.
+  static List<Object> _keysOf(List<KkLogEntry> entries, {required bool newestFirst}) {
     final Map<Object, int> seen = <Object, int>{};
     final List<Object> keys = List<Object>.filled(entries.length, 0);
     for (int n = 0; n < entries.length; n++) {
-      final int i = widget.newestFirst ? entries.length - 1 - n : n;
+      final int i = newestFirst ? entries.length - 1 - n : n;
       final Object id = _idOf(entries[i]);
       final int older = seen.update(id, (int count) => count + 1, ifAbsent: () => 0);
       keys[i] = older == 0 ? id : _Repeat(id, older);
@@ -177,9 +204,12 @@ class _KkDataLogState extends State<KkDataLog> {
   bool _onMetrics(ScrollMetricsNotification notification) {
     if (notification.depth != 0) return false;
     final ScrollMetrics metrics = notification.metrics;
-    if (!widget.autoScroll) {
-      _held = _atNewestEnd(metrics);
-    } else if (_held && !_atNewestEnd(metrics)) {
+    if (_atNewestEnd(metrics)) {
+      // Also a view that was scrolled away, when lines went and the end of the list came to it.
+      _held = true;
+    } else if (!widget.autoScroll) {
+      _held = false;
+    } else if (_held) {
       // The notification comes when the frame is over, so the view moves in the frame after the one that
       // brought the line.
       final ScrollPosition? position = notification.context.findAncestorStateOfType<ScrollableState>()?.position;
@@ -188,18 +218,57 @@ class _KkDataLogState extends State<KkDataLog> {
     return false;
   }
 
+  /// Whether [KkDataLog.entries] still has the lines that were read last, each in its place. A line that is
+  /// equal to the one read last and not the same object takes its place in [_entries].
+  ///
+  /// The lines are compared and nothing is made, so a log that is built again and again with the lines it has
+  /// costs little.
+  bool _unchanged() {
+    final List<KkLogEntry> entries = widget.entries;
+    if (entries.length != _entries.length) return false;
+    for (int i = 0; i < entries.length; i++) {
+      final KkLogEntry entry = entries[i];
+      if (identical(entry, _entries[i])) continue;
+      if (entry != _entries[i]) return false;
+      _entries[i] = entry;
+    }
+    return true;
+  }
+
+  /// Reads [KkDataLog.entries]. With [findNew], the lines whose key was not there at the last reading are new.
+  void _read({required bool findNew}) {
+    final List<KkLogEntry> entries = List<KkLogEntry>.of(widget.entries);
+    final List<Object> keys = _keysOf(entries, newestFirst: widget.newestFirst);
+    final Map<Object, int> indexOf = <Object, int>{for (int i = 0; i < keys.length; i++) keys[i]: i};
+    if (findNew && widget.animateNew) {
+      final Duration now = kkFrameTime();
+      for (final Object key in keys) {
+        if (!_indexOf.containsKey(key)) _fresh[key] = now;
+      }
+    }
+    _fresh.removeWhere((Object key, Duration arrived) => !indexOf.containsKey(key));
+    _entries = entries;
+    _keys = keys;
+    _indexOf = indexOf;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _read(findNew: false);
+  }
+
   @override
   void didUpdateWidget(KkDataLog oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (identical(oldWidget.entries, widget.entries)) return;
-    final Set<Object> before = <Object>{for (final KkLogEntry e in oldWidget.entries) _idOf(e)};
-    final Set<Object> now = <Object>{for (final KkLogEntry e in widget.entries) _idOf(e)};
-    if (widget.animateNew) {
-      for (final Object id in now) {
-        if (!before.contains(id)) _fresh.add(id);
-      }
+    if (_fresh.isNotEmpty) {
+      // The lines whose wipe is over are new no longer.
+      final Duration over = kkFrameTime() - KeikaiTheme.of(context).motion.scaled(KkMotion.rowIn);
+      _fresh.removeWhere((Object key, Duration arrived) => arrived <= over);
     }
-    _fresh.removeWhere((Object id) => !now.contains(id));
+    // The list is read whether or not it is the one the log had: its owner may have added to it.
+    if (oldWidget.newestFirst == widget.newestFirst && _unchanged()) return;
+    _read(findNew: true);
   }
 
   @override
@@ -216,7 +285,10 @@ class _KkDataLogState extends State<KkDataLog> {
     final KeikaiThemeData theme = KeikaiTheme.of(context);
     final KkColors c = theme.colors;
     final KkMetrics m = theme.metrics;
-    final List<KkLogEntry> entries = widget.entries;
+    // What the rows are built from, also the rows that the list builds later, as they scroll into view.
+    final List<KkLogEntry> entries = _entries;
+    final List<Object> keys = _keys;
+    final Map<Object, int> indexOf = _indexOf;
 
     Widget head(int column) => KkText.en(
       column < widget.headers.length ? widget.headers[column] : '',
@@ -246,9 +318,6 @@ class _KkDataLogState extends State<KkDataLog> {
       ),
     );
 
-    final List<Object> keys = _keysOf(entries);
-    final Map<Object, int> indexOf = <Object, int>{for (int i = 0; i < keys.length; i++) keys[i]: i};
-
     Widget rows = ListView.builder(
       controller: _controller,
       primary: false,
@@ -262,17 +331,16 @@ class _KkDataLogState extends State<KkDataLog> {
       findChildIndexCallback: (Key key) => key is ValueKey<Object> ? indexOf[key.value] : null,
       itemBuilder: (BuildContext context, int index) {
         final KkLogEntry entry = entries[index];
-        final Object id = _idOf(entry);
+        final Object key = keys[index];
         return _LogRow(
-          key: ValueKey<Object>(keys[index]),
+          key: ValueKey<Object>(key),
           entry: entry,
           height: widget.rowHeight,
           timeWidth: widget.timeWidth,
           sourceWidth: widget.sourceWidth,
           levelWidth: widget.levelWidth,
           last: index == entries.length - 1,
-          fresh: _fresh.contains(id),
-          onSettled: () => _fresh.remove(id),
+          arrived: _fresh[key],
           onTap: widget.onEntryTap,
         );
       },
@@ -374,8 +442,7 @@ class _LogRow extends StatefulWidget {
     required this.sourceWidth,
     required this.levelWidth,
     required this.last,
-    required this.fresh,
-    required this.onSettled,
+    required this.arrived,
     required this.onTap,
   });
 
@@ -385,20 +452,81 @@ class _LogRow extends StatefulWidget {
   final double sourceWidth;
   final double levelWidth;
   final bool last;
-  final bool fresh;
-  final VoidCallback onSettled;
+
+  /// When the line arrived, on the clock of [kkFrameTime], for a line that is new. Null for a line that was
+  /// there from the start or that settled long ago.
+  final Duration? arrived;
   final ValueChanged<KkLogEntry>? onTap;
 
   @override
   State<_LogRow> createState() => _LogRowState();
 }
 
-class _LogRowState extends State<_LogRow> {
+class _LogRowState extends State<_LogRow> with SingleTickerProviderStateMixin {
   bool _hovered = false;
 
   static const List<double> _stops = <double>[0, 0.45, 1];
   static const List<double> _wipe = <double>[0, 1, 1];
   static const List<double> _wash = <double>[1, 1, 0];
+
+  /// Builds the row again while its wipe runs.
+  Ticker? _ticker;
+
+  /// How much of the row the wipe shows, and how much of the signal ground is left: 1 and 0 for a row at rest.
+  double _shown = 1;
+  double _ground = 0;
+
+  /// Where the wipe of the row is by now, 0 to 1: the time since the line arrived, of [KkMotion.rowIn]. It is
+  /// 1 for a line that is not new and when motion is off.
+  double _run() {
+    final Duration? arrived = widget.arrived;
+    if (arrived == null || !KeikaiTheme.motionOf(context)) return 1;
+    final int whole = KeikaiTheme.of(context).motion.scaled(KkMotion.rowIn).inMicroseconds;
+    final int passed = (kkFrameTime() - arrived).inMicroseconds;
+    if (whole <= 0 || passed >= whole) return 1;
+    return passed <= 0 ? 0 : passed / whole;
+  }
+
+  /// Puts the row where its wipe is by now, and keeps it going while there is some of it left.
+  ///
+  /// The clock is asked, not a controller that the row starts: the wipe belongs to the arrival of the line, and
+  /// the row may be built late, or go and come back as the list scrolls.
+  void _sync() {
+    final double t = _run();
+    _shown = kkKeyframes(t, _stops, _wipe, steps: 10);
+    _ground = t >= 1 ? 0 : kkKeyframes(t, _stops, _wash, steps: 10);
+    if (t >= 1) {
+      _ticker?.stop();
+    } else if (!(_ticker ??= createTicker(_tick)).isActive) {
+      _ticker!.start();
+    }
+  }
+
+  void _tick(Duration _) {
+    final double shown = _shown;
+    final double ground = _ground;
+    _sync();
+    // Ten steps each way: the row is built for a step, not for every frame.
+    if (_shown != shown || _ground != ground) setState(() {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_LogRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    _ticker?.dispose();
+    super.dispose();
+  }
 
   Widget _cell(double width, Widget child) =>
       KkBox(width: width, alignment: Alignment.centerLeft, clip: true, child: child);
@@ -414,7 +542,9 @@ class _LogRowState extends State<_LogRow> {
         : _hovered
         ? c.bg300
         : const Color(0x00000000);
-    final Color fill = wash <= 0 ? base : Color.lerp(base, c.signalDim, wash)!;
+    // As `kk-row-in` does it: mixed premultiplied, so that over a clear ground the signal colour stays what it
+    // is and only its alpha goes. Channel by channel it would darken toward the black of a clear colour.
+    final Color fill = wash <= 0 ? base : kkMix(c.signalDim, wash, base);
     return KkFocusRing(
       visible: focused,
       offset: -2,
@@ -463,26 +593,10 @@ class _LogRowState extends State<_LogRow> {
     final ValueChanged<KkLogEntry>? tap = widget.onTap;
     final String label = <String>[e.time, e.source, e.levelText ?? e.level?.word ?? 'INFO', e.message].join(' ');
 
-    Widget animated(bool focused) => KkOneShot(
-      duration: KkMotion.rowIn,
-      stagger: false,
-      enabled: widget.fresh,
-      onDone: widget.onSettled,
-      builder: (BuildContext context, Animation<double> progress, bool done, Widget? child) {
-        return AnimatedBuilder(
-          animation: progress,
-          builder: (BuildContext context, Widget? child) {
-            final double t = progress.value;
-            final double shown = kkKeyframes(t, _stops, _wipe, steps: 10);
-            final double wash = t >= 1 ? 0 : kkKeyframes(t, _stops, _wash, steps: 10);
-            return ClipRect(
-              clipBehavior: shown >= 1 ? Clip.none : Clip.hardEdge,
-              clipper: _RowClipper(shown),
-              child: _row(context, wash: wash, focused: focused),
-            );
-          },
-        );
-      },
+    Widget animated(bool focused) => ClipRect(
+      clipBehavior: _shown >= 1 ? Clip.none : Clip.hardEdge,
+      clipper: _RowClipper(_shown),
+      child: _row(context, wash: _ground, focused: focused),
     );
 
     Widget row;

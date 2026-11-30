@@ -1,0 +1,3 @@
+Leave modified arrow keys to the app in KkSegmented and KkRadioGroup
+
+The key handlers of both groups compared the logical key alone, so Alt+Left, Ctrl+End or Meta+Right moved the focus, changed the selection and were reported as handled, and a shortcut the app had bound to such a chord never ran while a group had the focus. Arrow, Home and End are now ignored while Alt, Ctrl or Meta is held, the way a browser treats a radio group. Shift does not stop them.

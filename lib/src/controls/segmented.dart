@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -42,7 +44,14 @@ class KkSegment<T> {
 /// Every segment carries a lamp, a small square that fills when the segment
 /// is on. The lamp's place is always reserved, so selecting never moves the
 /// text. Arrow keys move between segments; in single mode the selection
-/// follows the focus, as in a radio group.
+/// follows the focus, as in a radio group. Home and End go to the first and
+/// the last segment. Pressed with Alt, Ctrl or Meta held, these keys are left
+/// to the shortcuts of the app.
+///
+/// The control is as wide as its segments. Where it is offered less than
+/// that, the widest segments give way first and their labels end in an
+/// ellipsis, so that every segment stays in the frame and can be pressed. To
+/// keep the labels whole, put the control in a horizontal `KkScroll`.
 class KkSegmented<T> extends StatefulWidget {
   /// Exactly one segment is on.
   const KkSegmented({
@@ -100,13 +109,11 @@ class KkSegmented<T> extends StatefulWidget {
 class _KkSegmentedState<T> extends State<KkSegmented<T>> {
   final List<FocusNode> _nodes = <FocusNode>[];
   final List<GlobalKey> _keys = <GlobalKey>[];
-  int? _ring;
 
   @override
   void initState() {
     super.initState();
     _syncNodes();
-    FocusManager.instance.addHighlightModeListener(_onHighlightMode);
   }
 
   @override
@@ -117,11 +124,8 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
 
   @override
   void dispose() {
-    FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
     for (final FocusNode node in _nodes) {
-      node
-        ..removeListener(_updateRing)
-        ..dispose();
+      node.dispose();
     }
     super.dispose();
   }
@@ -129,28 +133,13 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
   void _syncNodes() {
     final int n = widget.segments.length;
     while (_nodes.length < n) {
-      _nodes.add(FocusNode(debugLabel: 'KkSegment')..addListener(_updateRing));
+      _nodes.add(FocusNode(debugLabel: 'KkSegment'));
       _keys.add(GlobalKey());
     }
     while (_nodes.length > n) {
-      _nodes.removeLast()
-        ..removeListener(_updateRing)
-        ..dispose();
+      _nodes.removeLast().dispose();
       _keys.removeLast();
     }
-  }
-
-  void _onHighlightMode(FocusHighlightMode mode) => _updateRing();
-
-  void _updateRing() {
-    if (!mounted) return;
-    int? index;
-    if (FocusManager.instance.highlightMode == FocusHighlightMode.traditional) {
-      for (int i = 0; i < _nodes.length; i++) {
-        if (_nodes[i].hasPrimaryFocus) index = i;
-      }
-    }
-    if (index != _ring) setState(() => _ring = index);
   }
 
   bool get _hasCallback => widget.multi ? widget.onValuesChanged != null : widget.onChanged != null;
@@ -194,6 +183,10 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    // With Alt, Ctrl or Meta held the key is not for the control: Alt+Left is
+    // a shortcut of the app, or of the browser it runs in.
+    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
+    if (keyboard.isAltPressed || keyboard.isControlPressed || keyboard.isMetaPressed) return KeyEventResult.ignored;
     final int current = _nodes.indexWhere((FocusNode n) => n.hasPrimaryFocus);
     if (current < 0) return KeyEventResult.ignored;
     final LogicalKeyboardKey key = event.logicalKey;
@@ -248,10 +241,11 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
       tabStop ??= _edge(last: false);
     }
 
-    int? ring = _ring;
+    // A focus that is pinned from outside (a catalogue, a screenshot) is shown
+    // on the tab stop. The focus of the keyboard is not kept here: each
+    // segment tells the overlay what its [KkPressable] reports.
     final KkStateOverride? forced = context.dependOnInheritedWidgetOfExactType<KkStateOverride>();
-    if (ring == null && (forced?.focused ?? false)) ring = tabStop ?? _edge(last: false);
-    if (ring != null && ring >= n) ring = null;
+    final int? pinned = (forced?.focused ?? false) ? (tabStop ?? _edge(last: false)) : null;
 
     final List<Widget> children = <Widget>[for (int i = 0; i < n; i++) _segment(context, i, on[i], tabStop, c, m)];
     return Focus(
@@ -266,13 +260,13 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
         child: _SegmentOverlay(
           keys: List<GlobalKey>.of(_keys),
           on: on,
-          ring: ring,
+          pinned: pinned,
           line: c.line,
           gap: c.bg000,
           focus: c.focus,
           stroke: m.stroke1,
           ringWidth: m.stroke2,
-          child: KkRow(shrinkWrap: !widget.expand, cross: KkCrossAlign.stretch, children: children),
+          child: _SegmentRow(expand: widget.expand, children: children),
         ),
       ),
     );
@@ -310,31 +304,41 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
         }
         final String? cjk = seg.cjk;
         final String? label = seg.label;
-        return KkBox(
+        return _SegmentCell(
           key: _keys[i],
-          height: 30,
-          padding: EdgeInsets.only(left: 10, right: m.space3),
-          alignment: widget.expand ? Alignment.center : null,
-          fill: fill,
-          child: KkRow(
-            shrinkWrap: true,
-            gap: 7,
-            clip: Clip.hardEdge,
-            children: <Widget>[
-              if (widget.lamp)
-                KkBox(
-                  width: 12,
-                  height: 12,
-                  alignment: Alignment.center,
-                  child: KkBox(
-                    width: 8,
-                    height: 8,
-                    decoration: KkDecoration(fill: on ? ink : null, edges: KkEdges.line(ink, width: 1.5)),
+          // The state as the pressable has it. A pinned one is the control's
+          // to show, on one segment, and not every segment's.
+          focused: raw.focused,
+          child: KkBox(
+            height: 30,
+            padding: EdgeInsets.only(left: 10, right: m.space3),
+            alignment: widget.expand ? Alignment.center : null,
+            fill: fill,
+            child: KkRow(
+              shrinkWrap: true,
+              gap: 7,
+              clip: Clip.hardEdge,
+              children: <Widget>[
+                if (widget.lamp)
+                  KkBox(
+                    width: 12,
+                    height: 12,
+                    alignment: Alignment.center,
+                    child: KkBox(
+                      width: 8,
+                      height: 8,
+                      decoration: KkDecoration(fill: on ? ink : null, edges: KkEdges.line(ink, width: 1.5)),
+                    ),
                   ),
-                ),
-              if (cjk != null && cjk.isNotEmpty) KkText.cjk(cjk, size: 14, color: ink, squeeze: 0.8),
-              if (label != null && label.isNotEmpty) KkText.en(label, size: 13, spacing: 0.1, color: ink),
-            ],
+                if (cjk != null && cjk.isNotEmpty) KkText.cjk(cjk, size: 14, color: ink, squeeze: 0.8),
+                // The label is the part that gives way in a segment that is
+                // held to less than its own width.
+                if (label != null && label.isNotEmpty)
+                  KkFlexible(
+                    child: KkText.en(label, size: 13, spacing: 0.1, color: ink, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+            ),
           ),
         );
       },
@@ -342,18 +346,243 @@ class _KkSegmentedState<T> extends State<KkSegmented<T>> {
     if (!widget.multi) {
       child = MergeSemantics(child: Semantics(inMutuallyExclusiveGroup: true, child: child));
     }
-    return widget.expand ? KkExpanded(child: child) : child;
+    return child;
+  }
+}
+
+/// The segments side by side, each as wide as its content and all as tall as
+/// the tallest. With [expand] they share the width there is in equal parts.
+///
+/// When the segments need more width than there is, the widest give way
+/// first: they are held to the largest width that lets all of them fit. So
+/// no segment is laid out beyond the frame, where it would be painted over
+/// what is beside the control and could not be pressed.
+class _SegmentRow extends MultiChildRenderObjectWidget {
+  const _SegmentRow({required this.expand, super.children});
+
+  final bool expand;
+
+  @override
+  _RenderSegmentRow createRenderObject(BuildContext context) => _RenderSegmentRow(expand: expand);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderSegmentRow renderObject) => renderObject.expand = expand;
+}
+
+class _SegmentRowParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderSegmentRow extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _SegmentRowParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _SegmentRowParentData> {
+  _RenderSegmentRow({required bool expand}) : _expand = expand;
+
+  /// How far the segments may be over the width there is before they give
+  /// way. A box made as wide as the control asked to be is that wide only to
+  /// the last digits of a sum, and must not cost a label its last letter.
+  static const double _slack = 0.01;
+
+  bool _expand;
+  bool get expand => _expand;
+  set expand(bool value) {
+    if (value == _expand) return;
+    _expand = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _SegmentRowParentData) child.parentData = _SegmentRowParentData();
+  }
+
+  /// The width of the row when each segment is as wide as [of] says: the sum,
+  /// or with [expand] the widest one for every segment.
+  double _widthFor(double Function(RenderBox child) of) {
+    double sum = 0;
+    double widest = 0;
+    for (RenderBox? child = firstChild; child != null; child = childAfter(child)) {
+      final double width = of(child);
+      sum += width;
+      widest = math.max(widest, width);
+    }
+    return _expand ? widest * childCount : sum;
+  }
+
+  double _heightFor(double Function(RenderBox child) of) {
+    double tallest = 0;
+    for (RenderBox? child = firstChild; child != null; child = childAfter(child)) {
+      tallest = math.max(tallest, of(child));
+    }
+    return tallest;
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => _widthFor((RenderBox c) => c.getMinIntrinsicWidth(height));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => _widthFor((RenderBox c) => c.getMaxIntrinsicWidth(height));
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      _heightFor((RenderBox c) => c.getMinIntrinsicHeight(double.infinity));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      _heightFor((RenderBox c) => c.getMaxIntrinsicHeight(double.infinity));
+
+  /// The largest width that lets segments of [widths] fit into [available]
+  /// when every wider one is held to it.
+  static double _limit(List<double> widths, double available) {
+    final List<double> sorted = List<double>.of(widths)..sort();
+    double left = available;
+    for (int i = 0; i < sorted.length; i++) {
+      // What each of the segments from here on gets when they share alike. A
+      // narrower one takes less and leaves the rest to the others.
+      final double fair = left / (sorted.length - i);
+      if (sorted[i] > fair) return fair;
+      left -= sorted[i];
+    }
+    return double.infinity;
+  }
+
+  ({Size size, List<BoxConstraints> given}) _layout(BoxConstraints constraints, ChildLayouter layoutChild) {
+    final List<RenderBox> children = getChildrenAsList();
+    final int count = children.length;
+    final double available = constraints.maxWidth;
+    final List<Size> sizes = List<Size>.filled(count, Size.zero);
+    final List<BoxConstraints> given = List<BoxConstraints>.filled(count, const BoxConstraints());
+    void lay(int i, double minWidth, double maxWidth, double? height) {
+      given[i] = BoxConstraints(
+        minWidth: minWidth,
+        maxWidth: maxWidth,
+        minHeight: height ?? 0,
+        maxHeight: height ?? constraints.maxHeight,
+      );
+      sizes[i] = layoutChild(children[i], given[i]);
+    }
+
+    // A height the parent fixes is the height of every segment. Otherwise
+    // each one says how tall it is, and the others follow the tallest below.
+    final double? fixed = constraints.hasTightHeight ? constraints.maxHeight : null;
+    final bool shares = _expand && available.isFinite;
+    if (shares) {
+      for (int i = 0; i < count; i++) {
+        lay(i, available / count, available / count, fixed);
+      }
+    } else {
+      double needed = 0;
+      for (int i = 0; i < count; i++) {
+        lay(i, 0, double.infinity, fixed);
+        needed += sizes[i].width;
+      }
+      if (needed > available + _slack) {
+        final double limit = _limit(<double>[for (final Size size in sizes) size.width], available);
+        for (int i = 0; i < count; i++) {
+          if (sizes[i].width > limit) lay(i, limit, limit, fixed);
+        }
+      }
+    }
+
+    double height = 0;
+    for (final Size size in sizes) {
+      height = math.max(height, size.height);
+    }
+    height = constraints.constrainHeight(height);
+    double width = 0;
+    for (int i = 0; i < count; i++) {
+      if ((sizes[i].height - height).abs() > _slack) lay(i, given[i].minWidth, given[i].maxWidth, height);
+      width += sizes[i].width;
+    }
+    return (size: constraints.constrain(Size(shares ? available : width, height)), given: given);
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => _layout(constraints, ChildLayoutHelper.dryLayoutChild).size;
+
+  @override
+  double? computeDryBaseline(BoxConstraints constraints, TextBaseline baseline) {
+    final List<BoxConstraints> given = _layout(constraints, ChildLayoutHelper.dryLayoutChild).given;
+    double? highest;
+    int i = 0;
+    for (RenderBox? child = firstChild; child != null; child = childAfter(child), i++) {
+      final double? distance = child.getDryBaseline(given[i], baseline);
+      if (distance != null) highest = highest == null ? distance : math.min(highest, distance);
+    }
+    return highest;
+  }
+
+  @override
+  void performLayout() {
+    size = _layout(constraints, ChildLayoutHelper.layoutChild).size;
+    double x = 0;
+    for (RenderBox? child = firstChild; child != null; child = childAfter(child)) {
+      (child.parentData! as _SegmentRowParentData).offset = Offset(x, 0);
+      x += child.size.width;
+    }
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) =>
+      defaultComputeDistanceToHighestActualBaseline(baseline);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+}
+
+/// One segment as [_SegmentOverlay] sees it: where it is and whether it shows
+/// the keyboard focus.
+///
+/// A segment cannot draw its own focus ring, the fill of the next segment
+/// would cover it. It passes on what its [KkPressable] reports, so the ring
+/// shows and hides exactly as it does on every other control, and the overlay
+/// draws it over all the segments.
+class _SegmentCell extends SingleChildRenderObjectWidget {
+  const _SegmentCell({super.key, required this.focused, super.child});
+
+  final bool focused;
+
+  @override
+  _RenderSegmentCell createRenderObject(BuildContext context) => _RenderSegmentCell(focused: focused);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderSegmentCell renderObject) => renderObject.focused = focused;
+}
+
+class _RenderSegmentCell extends RenderProxyBox {
+  _RenderSegmentCell({required bool focused}) : _focused = focused;
+
+  bool _focused;
+  bool get focused => _focused;
+  set focused(bool value) {
+    if (value == _focused) return;
+    _focused = value;
+    // Nothing of the cell itself looks different. The ring is the overlay's
+    // to paint, so that is what paints again.
+    for (RenderObject? node = parent; node != null; node = node.parent) {
+      if (node is _RenderSegmentOverlay) {
+        node.markNeedsPaint();
+        return;
+      }
+    }
   }
 }
 
 /// Draws what sits between and over the segments: the hairline between two
 /// idle neighbours, the black cut between two lit ones, and the keyboard
 /// focus ring (which must not be covered by the next segment's fill).
+///
+/// The ring goes around the segment whose [_SegmentCell] says it is focused.
+/// That is looked up when the overlay paints and kept nowhere, so a segment
+/// that is gone cannot leave a ring behind.
 class _SegmentOverlay extends SingleChildRenderObjectWidget {
   const _SegmentOverlay({
     required this.keys,
     required this.on,
-    required this.ring,
+    required this.pinned,
     required this.line,
     required this.gap,
     required this.focus,
@@ -364,7 +593,9 @@ class _SegmentOverlay extends SingleChildRenderObjectWidget {
 
   final List<GlobalKey> keys;
   final List<bool> on;
-  final int? ring;
+
+  /// The segment to ring while none has the keyboard focus.
+  final int? pinned;
   final Color line;
   final Color gap;
   final Color focus;
@@ -375,7 +606,7 @@ class _SegmentOverlay extends SingleChildRenderObjectWidget {
   _RenderSegmentOverlay createRenderObject(BuildContext context) => _RenderSegmentOverlay()
     ..keys = keys
     ..on = on
-    ..ring = ring
+    ..pinned = pinned
     ..line = line
     ..gap = gap
     ..focus = focus
@@ -387,7 +618,7 @@ class _SegmentOverlay extends SingleChildRenderObjectWidget {
     final bool changed =
         !listEquals(renderObject.keys, keys) ||
         !listEquals(renderObject.on, on) ||
-        renderObject.ring != ring ||
+        renderObject.pinned != pinned ||
         renderObject.line != line ||
         renderObject.gap != gap ||
         renderObject.focus != focus ||
@@ -396,7 +627,7 @@ class _SegmentOverlay extends SingleChildRenderObjectWidget {
     renderObject
       ..keys = keys
       ..on = on
-      ..ring = ring
+      ..pinned = pinned
       ..line = line
       ..gap = gap
       ..focus = focus
@@ -409,18 +640,31 @@ class _SegmentOverlay extends SingleChildRenderObjectWidget {
 class _RenderSegmentOverlay extends RenderProxyBox {
   List<GlobalKey> keys = const <GlobalKey>[];
   List<bool> on = const <bool>[];
-  int? ring;
+  int? pinned;
   Color line = const Color(0x00000000);
   Color gap = const Color(0x00000000);
   Color focus = const Color(0x00000000);
   double stroke = 1;
   double ringWidth = 2;
 
-  Rect? _rectOf(int i, Offset offset) {
+  _RenderSegmentCell? _cellOf(int i) {
     if (i < 0 || i >= keys.length) return null;
     final RenderObject? ro = keys[i].currentContext?.findRenderObject();
-    if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
-    return (offset + ro.localToGlobal(Offset.zero, ancestor: this)) & ro.size;
+    return ro is _RenderSegmentCell && ro.attached && ro.hasSize ? ro : null;
+  }
+
+  Rect? _rectOf(int i, Offset offset) {
+    final _RenderSegmentCell? cell = _cellOf(i);
+    return cell == null ? null : (offset + cell.localToGlobal(Offset.zero, ancestor: this)) & cell.size;
+  }
+
+  /// The segment to ring: the one that shows the keyboard focus, or else the
+  /// pinned one.
+  int? get _ring {
+    for (int i = 0; i < keys.length; i++) {
+      if (_cellOf(i)?.focused ?? false) return i;
+    }
+    return pinned;
   }
 
   @override
@@ -437,7 +681,7 @@ class _RenderSegmentOverlay extends RenderProxyBox {
         canvas.drawRect(Rect.fromLTWH(r.left, r.top + 7, stroke, r.height - 14), paint..color = line);
       }
     }
-    final int? index = ring;
+    final int? index = _ring;
     if (index != null) {
       final Rect? r = _rectOf(index, offset);
       if (r != null) {

@@ -16,6 +16,7 @@ cp "$N"/wf/keikai-f*.js "$STAGE/.wip/wf/"
 for g in "${GROUPS_[@]}"; do
   [ -d "$O/fixes/$g" ] && [ -n "$(ls -A "$O/fixes/$g")" ] && cp -r "$O/fixes/$g" "$STAGE/.wip/fixes/"
 done
+if [ -d "$N/tf/pending-132" ]; then mkdir -p "$STAGE/.wip/pending"; cp -r "$N/tf/pending-132" "$STAGE/.wip/pending/text-frame-132"; fi
 find "$STAGE" -name '*.png' -delete; find "$STAGE" -name '__pycache__' -prune -exec rm -rf {} +
 cd "$REPO"
 export GIT_INDEX_FILE=$N/wip.index; rm -f "$GIT_INDEX_FILE"

@@ -1,0 +1,3 @@
+Lay RenderKkTate out again when its fonts change
+
+RenderKkTate keeps the laid-out glyphs of its characters and dropped them only when its text, style or text scale changed. A family loaded at run time, a fallback font the engine fetched or a change of the system's fonts therefore left a vertical column in the old glyphs while every horizontal text was set again. It now listens for font changes the way a paragraph does, drops the cached glyphs and lays itself out again in the next frame.

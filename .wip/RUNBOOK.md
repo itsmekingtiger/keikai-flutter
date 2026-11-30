@@ -70,16 +70,17 @@ Landed on main (all three stages done): motion-core (14), scroll (6), flex (5 fi
 pressable (8), hud-readouts (10), theme-app (4), painting (15), and on 11-30 effects (6), grid (6),
 hud-panel (13), ctl-plates (9), tokens-colors (4); goldens regenerated after each batch.
 
-Not landed, in WORK and in `$O/fixes` (state at 11-30 13:35 UTC, see section 11 for the running workflows):
+Not landed, in WORK and in `$O/fixes` (state at 11-30 14:50 UTC, see section 11 for the running workflows):
 
 | group | files | snapshots | done | next |
 | --- | --- | --- | --- | --- |
-| screen-split | lib/src/layout/screen.dart, split.dart | 01-10 | fix | attack (running in fix-7a), repair |
-| hud-matrix-log | lib/src/hud/data_log.dart, ... | 01-02 so far | fix running in fix-7b | attack, repair |
-| ctl-choice | lib/src/controls/chip, radio, segmented | 01 so far | fix running in fix-7b | attack, repair |
+| screen-split | lib/src/layout/screen.dart, split.dart | 01-10 fix, 11-14+ repair | fix, attack (4 problems) | repair running in fix-7a |
+| text-frame | lib/src/widgets/text.dart, frame.dart | 01-05 | fix | attack running in fix-7a, repair |
+| hud-matrix-log | lib/src/hud/hex_matrix, sequence, data_log | 01-09 | fix | attack running in fix-7b, repair |
+| ctl-choice | lib/src/controls/segmented, chip, radio, switch | 01-09 | fix | attack running in fix-7b, repair |
 
-Not started: text-frame, box-layers (fix-7a lane 1), hud-alarms (fix-7b lane 1), ctl-slider, ctl-feedback
-(fix-7b lane 2). Owed: the attack of the five flex fixes that are on main (fix-7a lane 2, after screen-split).
+Not started: box-layers (fix-7a lane 1), hud-alarms (fix-7b lane 1), ctl-slider, ctl-feedback (fix-7b lane 2).
+Owed: the attack of the five flex fixes that are on main (fix-7a lane 2, after screen-split).
 
 Not reviewed at all: inputs, shell, charts, diagram, table. The find scripts are ready: `N/wf/keikai-find-3.js`
 (inputs x4, shell x4), `keikai-find-4.js` (charts x4, diagram x4), `keikai-find-5.js` (table x3).
@@ -180,3 +181,45 @@ made by `test/example/capture_test.dart` with `--update-goldens` and `tool/assem
   charts sheet goldens regenerated, canvas at version 14.
   5. One more small note for the follow-up group: KkBox takes a negative width or height silently
      (lib/src/layout/box.dart:241), where SizedBox asserts; box-layers owns that file.
+- wip/review-state = 9a996af (13:42 UTC). Next self check-in: trig_01KaxzA9A3HfGkBm2DRrFUPE at 14:43 UTC.
+
+### 11.2 Check-in 14:44 UTC
+
+- Nothing to land: no group finished its repair in this hour. Newly done: attack screen-split (1 medium, 3 low:
+  fix 111 takes the exact cross extent from the stretched pane; no exact height without a height limit; ratio
+  rewritten where the handle cannot move; divider on whole logical pixels only), fix text-frame (5 snapshots,
+  no golden changes), fix hud-matrix-log (9 snapshots; goldens hud_sheet x2 and app_procedure: the state words
+  of steps without a time move 12px left), fix ctl-choice (9 snapshots; goldens controls_sheet x2 from snapshot
+  08 only: chosen radio of a disabled group is signal, not offline).
+- Decisions waiting for the landing of these groups:
+  - text-frame finding 132 was not applied because it needs lib/src/charts/plot.dart: ready in
+    `$N/tf/pending-132/` (frame.dart, test, plot.dart.companion.diff, message.txt). Apply it by hand after
+    text-frame has landed, both files together; goldens diagram_sheet x2 and app_diagram change (key labels in
+    the feet go to weight 400). Kept on the wip branch under `.wip/pending/text-frame-132`.
+  - hud-matrix-log 08 needs tokens-colors 02 (kkMix premultiplied): already on main.
+  - ctl-choice 08 (finding 244, chosen radio of a disabled group keeps the signal hexagon) is the one the fix
+    agent wants a second opinion on; see what the attack says. Dropping 08 is safe.
+  - CHANGELOG lines to add at landing: KkDataLog with autoScroll starts at its newest line; equal id-less
+    KkLogEntry lines are separate lines; KkSegmented shrinks and ellipsizes instead of overflowing;
+    KkChip.semanticLabel replaces the visible words; KkSwitch labels upper-cased and a bare switch needs a
+    semanticLabel; KkHexMatrix has its own semantics node.
+  - Example app: log_screen.dart:187-191 chip semantic label 'Show X lines' no longer reads the count (put it
+    into the label).
+- More notes for the follow-up group (files of other groups):
+  6. pressable.dart: a pointer press does not take the focus, so the roving focus of KkSegmented/KkRadioGroup
+     can stay on another segment than the clicked one (browser focuses the clicked button).
+  7. category_bar.dart:135-152: a KkSpacer in a row with gap 12 keeps title and meta 24px apart (finding 130
+     pattern); other KkSpacer-in-a-gapped-row sites to check against the CSS: field.dart:47, stat.dart:198,
+     progress.dart:171, slider.dart:434, date_picker.dart:337, carousel.dart:409, consensus.dart:228,
+     command_bar.dart:249, toolbar.dart:56.
+  8. KkTate sets glyphs 0.056em lower than a browser's vertical line (hhea ascent/descent centred, not the em
+     square); correcting it moves every vertical glyph in the hud and layout goldens. Decide, do not slip in.
+  9. Text drawn on a canvas by charts and diagrams may be stale after late font loads (finding 129 pattern);
+     KkChartFrame label has a leading space for `cjk: ''` (plot.dart).
+  10. Example: a horizontal KkScroll exactly as tall as a KkSegmented clips the focus ring; a chip whose cjk
+      word alone is wider than the chip loses its remove button.
+- Test-writing notes from the agents: compare painted colours with toARGB32()/isSameColorAs (Paint.color is
+  single precision); `paints..rect()` checks only the first drawRect, use `..something(...)`.
+- Throughput: fix-7a needs about 4 more hours (lane 1: text-frame attack, repair, box-layers x3), fix-7b about
+  6 (lane 2: ctl-choice attack, repair, ctl-slider x3, ctl-feedback x3). find-3 starts when one has finished.
+

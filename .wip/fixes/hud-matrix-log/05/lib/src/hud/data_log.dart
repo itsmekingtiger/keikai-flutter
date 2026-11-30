@@ -1,0 +1,579 @@
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+
+import '../foundation/colors.dart';
+import '../foundation/level.dart';
+import '../foundation/motion.dart';
+import '../foundation/theme.dart';
+import '../foundation/tokens.dart';
+import '../layout/box.dart';
+import '../layout/flex.dart';
+import '../motion/entrances.dart';
+import '../painting/decoration.dart';
+import '../painting/shapes.dart';
+import '../widgets/pressable.dart';
+import '../widgets/text.dart';
+import 'fill_column.dart';
+import 'state_word.dart';
+
+/// One line of a [KkDataLog].
+@immutable
+class KkLogEntry {
+  const KkLogEntry({this.id, required this.time, this.source = '', this.level, this.levelText, required this.message});
+
+  /// Tells the line from the others when the list changes: a line whose id
+  /// was not in the list before is new.
+  ///
+  /// Without an id a line is known by its content. Lines with the same id, or
+  /// with the same content and no id, are told apart by their age: of two
+  /// such lines the older one is taken for the one that was there before.
+  /// That fits a log that grows at its newest end. Give every line an id of
+  /// its own when the log also drops old lines and equal lines can arrive,
+  /// or the line that arrives passes for the one that was dropped.
+  final Object? id;
+
+  /// The time as text, such as `14:02:31.004Z`.
+  final String time;
+
+  /// Where it came from, such as `SEC-04`.
+  final String source;
+  final KkLevel? level;
+
+  /// The level word. Defaults to the level's word, or `INFO`.
+  final String? levelText;
+  final String message;
+
+  @override
+  bool operator ==(Object other) =>
+      other is KkLogEntry &&
+      other.id == id &&
+      other.time == time &&
+      other.source == source &&
+      other.level == level &&
+      other.levelText == levelText &&
+      other.message == message;
+
+  @override
+  int get hashCode => Object.hash(id, time, source, level, levelText, message);
+}
+
+/// A running log in tabular mono: time, source, level, message.
+///
+/// A critical line sits on the deep alert colour. A line that was not in the
+/// list before wipes in on a signal ground that then clears (1s). The log
+/// fills a grid cell and scrolls inside it; on its own it is as tall as its
+/// lines, up to [maxHeight]. It shows its newest line from the start and
+/// follows new lines as they arrive, until the reader scrolls away from that
+/// end of the list: see [autoScroll].
+class KkDataLog extends StatefulWidget {
+  const KkDataLog({
+    super.key,
+    required this.entries,
+    this.headers = const <String>['TIME', 'SRC', 'LEVEL', 'MESSAGE'],
+    this.timeWidth = 96,
+    this.sourceWidth = 60,
+    this.levelWidth = 92,
+    this.rowHeight = 26,
+    this.maxHeight,
+    this.showHeader = true,
+    this.newestFirst = false,
+    this.autoScroll = true,
+    this.animateNew = true,
+    this.onEntryTap,
+    this.controller,
+    this.border = true,
+    this.boot = true,
+  });
+
+  /// The lines, oldest first (or newest first with [newestFirst]).
+  ///
+  /// The list is read each time the log is built with it, so its owner can
+  /// keep one list, add to it and build again as well as pass a new list
+  /// every time.
+  final List<KkLogEntry> entries;
+
+  /// Column head labels, in order: time, source, level, message.
+  final List<String> headers;
+
+  /// Width of the time column. 0 hides it.
+  final double timeWidth;
+
+  /// Width of the source column. 0 hides it.
+  final double sourceWidth;
+
+  /// Width of the level column. 0 hides it.
+  final double levelWidth;
+  final double rowHeight;
+
+  /// Limits the height of the lines area; taller logs scroll.
+  final double? maxHeight;
+  final bool showHeader;
+
+  /// Whether [entries] has the newest line first; it decides which end the
+  /// log follows.
+  final bool newestFirst;
+
+  /// Keep the newest line in view. The log starts at the end of the list
+  /// that the newest line is at, and a view that is at that end stays on it
+  /// when lines arrive or the view changes size. Scrolling away from that end
+  /// lets go of it, by hand or with the [controller]; the log follows again
+  /// once the view is back at that end.
+  ///
+  /// With false the log starts at the top of the list and only moves when it
+  /// is scrolled.
+  final bool autoScroll;
+
+  /// Play the wipe on lines that are new to the list.
+  final bool animateNew;
+
+  /// Makes lines focusable and pressable.
+  final ValueChanged<KkLogEntry>? onEntryTap;
+  final ScrollController? controller;
+  final bool border;
+
+  /// Wipe in when first shown.
+  final bool boot;
+
+  @override
+  State<KkDataLog> createState() => _KkDataLogState();
+}
+
+class _KkDataLogState extends State<KkDataLog> {
+  ScrollController? _own;
+
+  /// The lines as they were when the log was last given its list, their keys (see [_keysOf]) and where the line
+  /// with each key is. The rows are built from these and new lines are found against them, not against
+  /// [KkDataLog.entries]: that may be one list which its owner adds to, and the widget before this one then
+  /// holds the very same lines.
+  List<KkLogEntry> _entries = const <KkLogEntry>[];
+  List<Object> _keys = const <Object>[];
+  Map<Object, int> _indexOf = const <Object, int>{};
+
+  /// The keys of the lines that are new and have not wiped in yet.
+  final Set<Object> _fresh = <Object>{};
+
+  /// Whether the view is held at the newest line. It is from the start, lets go when the reader scrolls away
+  /// from that end of the list, and holds on again when the view is back there, scrolled or because the list
+  /// got shorter.
+  bool _held = true;
+
+  ScrollController get _controller => widget.controller ?? (_own ??= ScrollController());
+
+  static Object _idOf(KkLogEntry entry) => entry.id ?? entry;
+
+  /// A key for each of [entries] that no other line of the list has: the id of the line, and for a line whose
+  /// id older lines have as well, a [_Repeat] of it.
+  ///
+  /// A line is known by its key from one list to the next, and the rows of the list are found by these keys:
+  /// the list must never hold two rows with one key. The lines that share an id are counted from the oldest
+  /// one, so that a new line leaves the keys of the others as they are and has a key that was not there.
+  static List<Object> _keysOf(List<KkLogEntry> entries, {required bool newestFirst}) {
+    final Map<Object, int> seen = <Object, int>{};
+    final List<Object> keys = List<Object>.filled(entries.length, 0);
+    for (int n = 0; n < entries.length; n++) {
+      final int i = newestFirst ? entries.length - 1 - n : n;
+      final Object id = _idOf(entries[i]);
+      final int older = seen.update(id, (int count) => count + 1, ifAbsent: () => 0);
+      keys[i] = older == 0 ? id : _Repeat(id, older);
+    }
+    return keys;
+  }
+
+  /// Whether a view with [metrics] shows the end of the list that the newest line is at.
+  bool _atNewestEnd(ScrollMetrics metrics) => widget.newestFirst
+      ? metrics.pixels <= metrics.minScrollExtent + 1
+      : metrics.pixels >= metrics.maxScrollExtent - 1;
+
+  /// Takes note of where the reader leaves the view: on the newest line or away from it.
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth == 0 && notification is ScrollUpdateNotification) {
+      _held = _atNewestEnd(notification.metrics);
+    }
+    return false;
+  }
+
+  /// Called after a layout that changed what the view shows or how far it can scroll: lines came or went, or
+  /// the view changed size. A view that is held at the newest line is brought back to it.
+  ///
+  /// This is also what sends a log to its newest line when it is first laid out. A scroll position knows how
+  /// far it can go only once it has been laid out, and tells so this way.
+  bool _onMetrics(ScrollMetricsNotification notification) {
+    if (notification.depth != 0) return false;
+    final ScrollMetrics metrics = notification.metrics;
+    if (_atNewestEnd(metrics)) {
+      // Also a view that was scrolled away, when lines went and the end of the list came to it.
+      _held = true;
+    } else if (!widget.autoScroll) {
+      _held = false;
+    } else if (_held) {
+      // The notification comes when the frame is over, so the view moves in the frame after the one that
+      // brought the line.
+      final ScrollPosition? position = notification.context.findAncestorStateOfType<ScrollableState>()?.position;
+      position?.jumpTo(widget.newestFirst ? metrics.minScrollExtent : metrics.maxScrollExtent);
+    }
+    return false;
+  }
+
+  /// Whether [KkDataLog.entries] still has the lines that were read last, each in its place. A line that is
+  /// equal to the one read last and not the same object takes its place in [_entries].
+  ///
+  /// The lines are compared and nothing is made, so a log that is built again and again with the lines it has
+  /// costs little.
+  bool _unchanged() {
+    final List<KkLogEntry> entries = widget.entries;
+    if (entries.length != _entries.length) return false;
+    for (int i = 0; i < entries.length; i++) {
+      final KkLogEntry entry = entries[i];
+      if (identical(entry, _entries[i])) continue;
+      if (entry != _entries[i]) return false;
+      _entries[i] = entry;
+    }
+    return true;
+  }
+
+  /// Reads [KkDataLog.entries]. With [findNew], the lines whose key was not there at the last reading are new.
+  void _read({required bool findNew}) {
+    final List<KkLogEntry> entries = List<KkLogEntry>.of(widget.entries);
+    final List<Object> keys = _keysOf(entries, newestFirst: widget.newestFirst);
+    final Map<Object, int> indexOf = <Object, int>{for (int i = 0; i < keys.length; i++) keys[i]: i};
+    if (findNew && widget.animateNew) {
+      for (final Object key in keys) {
+        if (!_indexOf.containsKey(key)) _fresh.add(key);
+      }
+    }
+    _fresh.removeWhere((Object key) => !indexOf.containsKey(key));
+    _entries = entries;
+    _keys = keys;
+    _indexOf = indexOf;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _read(findNew: false);
+  }
+
+  @override
+  void didUpdateWidget(KkDataLog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The list is read whether or not it is the one the log had: its owner may have added to it.
+    if (oldWidget.newestFirst == widget.newestFirst && _unchanged()) return;
+    _read(findNew: true);
+  }
+
+  @override
+  void dispose() {
+    _own?.dispose();
+    super.dispose();
+  }
+
+  Widget _cell(double width, Widget child) =>
+      KkBox(width: width, alignment: Alignment.centerLeft, clip: true, child: child);
+
+  @override
+  Widget build(BuildContext context) {
+    final KeikaiThemeData theme = KeikaiTheme.of(context);
+    final KkColors c = theme.colors;
+    final KkMetrics m = theme.metrics;
+    // What the rows are built from, also the rows that the list builds later, as they scroll into view.
+    final List<KkLogEntry> entries = _entries;
+    final List<Object> keys = _keys;
+    final Map<Object, int> indexOf = _indexOf;
+
+    Widget head(int column) => KkText.en(
+      column < widget.headers.length ? widget.headers[column] : '',
+      size: 10,
+      weight: FontWeight.w600,
+      spacing: 0.16,
+      color: c.inkFaint,
+    );
+
+    final Widget header = KkBox(
+      height: m.space6,
+      padding: EdgeInsets.symmetric(horizontal: m.space3),
+      decoration: KkDecoration(
+        fill: c.bg200,
+        edges: KkEdges(bottom: KkSide(c.line, width: m.stroke1)),
+      ),
+      child: KkRow(
+        gap: m.space3,
+        children: <Widget>[
+          if (widget.timeWidth > 0) _cell(widget.timeWidth, head(0)),
+          if (widget.sourceWidth > 0) _cell(widget.sourceWidth, head(1)),
+          if (widget.levelWidth > 0) _cell(widget.levelWidth, head(2)),
+          KkExpanded(
+            child: KkBox(alignment: Alignment.centerLeft, clip: true, child: head(3)),
+          ),
+        ],
+      ),
+    );
+
+    Widget rows = ListView.builder(
+      controller: _controller,
+      primary: false,
+      shrinkWrap: true,
+      padding: EdgeInsets.zero,
+      itemExtent: widget.rowHeight,
+      itemCount: entries.length,
+      // A row goes with its line when lines come and go around it. Left to itself the list matches rows by
+      // their place, and a line that moved would get a new row: its wipe would start again, and the press and
+      // the focus it had would be gone.
+      findChildIndexCallback: (Key key) => key is ValueKey<Object> ? indexOf[key.value] : null,
+      itemBuilder: (BuildContext context, int index) {
+        final KkLogEntry entry = entries[index];
+        final Object key = keys[index];
+        return _LogRow(
+          key: ValueKey<Object>(key),
+          entry: entry,
+          height: widget.rowHeight,
+          timeWidth: widget.timeWidth,
+          sourceWidth: widget.sourceWidth,
+          levelWidth: widget.levelWidth,
+          last: index == entries.length - 1,
+          fresh: _fresh.contains(key),
+          onSettled: () => _fresh.remove(key),
+          onTap: widget.onEntryTap,
+        );
+      },
+    );
+    rows = NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: NotificationListener<ScrollMetricsNotification>(onNotification: _onMetrics, child: rows),
+    );
+    final double? max = widget.maxHeight;
+    if (max != null) rows = KkBox(maxHeight: max, child: rows);
+
+    final Widget log = Semantics(
+      container: true,
+      child: KkBox(
+        decoration: KkDecoration(
+          fill: c.bg100,
+          edges: widget.border ? KkEdges.line(c.line, width: m.stroke1) : KkEdges.none,
+        ),
+        clip: true,
+        child: KkFillColumn(leading: <Widget>[if (widget.showHeader) header], body: rows),
+      ),
+    );
+    // The lines live in a viewport, which needs a width. Where none is given
+    // (inside a row, a horizontal scroller) the log takes a sensible one.
+    final double fallback =
+        widget.timeWidth + widget.sourceWidth + widget.levelWidth + 5 * m.space3 + 2 * m.stroke1 + 280;
+    return _FallbackWidth(
+      width: fallback,
+      child: widget.boot ? KkBoot(child: log) : log,
+    );
+  }
+}
+
+/// The key of a line whose id [older] older lines of the list have as well.
+@immutable
+class _Repeat {
+  const _Repeat(this.id, this.older);
+
+  final Object id;
+  final int older;
+
+  @override
+  bool operator ==(Object other) => other is _Repeat && other.id == id && other.older == older;
+
+  @override
+  int get hashCode => Object.hash(id, older);
+}
+
+/// Gives its child [width] when the parent sets no limit on the width, and
+/// stays out of the way otherwise.
+class _FallbackWidth extends SingleChildRenderObjectWidget {
+  const _FallbackWidth({required this.width, super.child});
+
+  final double width;
+
+  @override
+  _RenderFallbackWidth createRenderObject(BuildContext context) => _RenderFallbackWidth(width);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFallbackWidth renderObject) => renderObject.fallback = width;
+}
+
+class _RenderFallbackWidth extends RenderProxyBox {
+  _RenderFallbackWidth(this._fallback);
+
+  double _fallback;
+  double get fallback => _fallback;
+  set fallback(double value) {
+    if (value == _fallback) return;
+    _fallback = value;
+    markNeedsLayout();
+  }
+
+  BoxConstraints _resolve(BoxConstraints c) =>
+      c.hasBoundedWidth ? c : c.tighten(width: _fallback < c.minWidth ? c.minWidth : _fallback);
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      child?.getDryLayout(_resolve(constraints)) ?? constraints.smallest;
+
+  @override
+  void performLayout() {
+    final RenderBox? c = child;
+    if (c == null) {
+      size = constraints.smallest;
+      return;
+    }
+    c.layout(_resolve(constraints), parentUsesSize: true);
+    size = constraints.constrain(c.size);
+  }
+}
+
+class _LogRow extends StatefulWidget {
+  const _LogRow({
+    super.key,
+    required this.entry,
+    required this.height,
+    required this.timeWidth,
+    required this.sourceWidth,
+    required this.levelWidth,
+    required this.last,
+    required this.fresh,
+    required this.onSettled,
+    required this.onTap,
+  });
+
+  final KkLogEntry entry;
+  final double height;
+  final double timeWidth;
+  final double sourceWidth;
+  final double levelWidth;
+  final bool last;
+  final bool fresh;
+  final VoidCallback onSettled;
+  final ValueChanged<KkLogEntry>? onTap;
+
+  @override
+  State<_LogRow> createState() => _LogRowState();
+}
+
+class _LogRowState extends State<_LogRow> {
+  bool _hovered = false;
+
+  static const List<double> _stops = <double>[0, 0.45, 1];
+  static const List<double> _wipe = <double>[0, 1, 1];
+  static const List<double> _wash = <double>[1, 1, 0];
+
+  Widget _cell(double width, Widget child) =>
+      KkBox(width: width, alignment: Alignment.centerLeft, clip: true, child: child);
+
+  Widget _row(BuildContext context, {required double wash, required bool focused}) {
+    final KeikaiThemeData theme = KeikaiTheme.of(context);
+    final KkColors c = theme.colors;
+    final KkMetrics m = theme.metrics;
+    final KkLogEntry e = widget.entry;
+    final bool critical = e.level == KkLevel.critical;
+    final Color base = critical
+        ? c.alertDeep
+        : _hovered
+        ? c.bg300
+        : const Color(0x00000000);
+    final Color fill = wash <= 0 ? base : Color.lerp(base, c.signalDim, wash)!;
+    return KkFocusRing(
+      visible: focused,
+      offset: -2,
+      child: KkBox(
+        height: widget.height,
+        padding: EdgeInsets.symmetric(horizontal: m.space3),
+        decoration: KkDecoration(
+          fill: fill,
+          edges: widget.last ? KkEdges.none : KkEdges(bottom: KkSide(c.bg200, width: m.stroke1)),
+        ),
+        opaque: true,
+        child: KkRow(
+          gap: m.space3,
+          children: <Widget>[
+            if (widget.timeWidth > 0)
+              _cell(widget.timeWidth, KkText.num(e.time, size: 12, height: 1.5, color: critical ? c.ink : c.inkDim)),
+            if (widget.sourceWidth > 0)
+              _cell(
+                widget.sourceWidth,
+                KkText.num(e.source, size: 12, height: 1.5, color: critical ? c.ink : c.signal),
+              ),
+            if (widget.levelWidth > 0)
+              _cell(
+                widget.levelWidth,
+                KkStateWord(
+                  level: e.level,
+                  text: e.levelText,
+                  size: 11,
+                  gap: 6,
+                  spacing: 0.12,
+                  color: critical ? c.ink : null,
+                ),
+              ),
+            KkExpanded(
+              child: KkText.num(e.message, size: 12, height: 1.5, color: c.ink, overflow: TextOverflow.ellipsis),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final KkLogEntry e = widget.entry;
+    final ValueChanged<KkLogEntry>? tap = widget.onTap;
+    final String label = <String>[e.time, e.source, e.levelText ?? e.level?.word ?? 'INFO', e.message].join(' ');
+
+    Widget animated(bool focused) => KkOneShot(
+      duration: KkMotion.rowIn,
+      stagger: false,
+      enabled: widget.fresh,
+      onDone: widget.onSettled,
+      builder: (BuildContext context, Animation<double> progress, bool done, Widget? child) {
+        return AnimatedBuilder(
+          animation: progress,
+          builder: (BuildContext context, Widget? child) {
+            final double t = progress.value;
+            final double shown = kkKeyframes(t, _stops, _wipe, steps: 10);
+            final double wash = t >= 1 ? 0 : kkKeyframes(t, _stops, _wash, steps: 10);
+            return ClipRect(
+              clipBehavior: shown >= 1 ? Clip.none : Clip.hardEdge,
+              clipper: _RowClipper(shown),
+              child: _row(context, wash: wash, focused: focused),
+            );
+          },
+        );
+      },
+    );
+
+    Widget row;
+    if (tap != null) {
+      row = KkPressable(
+        onPressed: () => tap(e),
+        semanticLabel: label,
+        excludeSemantics: true,
+        builder: (BuildContext context, KkStates states) => animated(states.focused),
+      );
+    } else {
+      row = Semantics(
+        label: label,
+        child: ExcludeSemantics(child: animated(false)),
+      );
+    }
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: row,
+    );
+  }
+}
+
+class _RowClipper extends CustomClipper<Rect> {
+  const _RowClipper(this.fraction);
+
+  final double fraction;
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTWH(0, 0, size.width * fraction, size.height);
+
+  @override
+  bool shouldReclip(_RowClipper oldClipper) => oldClipper.fraction != fraction;
+}

@@ -27,13 +27,25 @@ void main() {
   setUpAll(loadKkFonts);
 
   test('status words and the done count', () {
-    expect(KkStepStatus.values.map((KkStepStatus s) => s.word), <String>['DONE', 'ACTIVE', 'PENDING', 'FAILED', 'SKIPPED']);
+    expect(KkStepStatus.values.map((KkStepStatus s) => s.word), <String>[
+      'DONE',
+      'ACTIVE',
+      'PENDING',
+      'FAILED',
+      'SKIPPED',
+    ]);
     expect(KkSequence.doneCount(_steps), 2);
     expect(KkSequence.doneCount(const <KkSequenceStep>[]), 0);
   });
 
   testWidgets('head counts the finished steps; rows are 40px at least', (WidgetTester tester) async {
-    await pumpKk(tester, const KkBox(width: 520, child: KkSequence(cjk: '起動手順', en: 'start-up', steps: _steps)));
+    await pumpKk(
+      tester,
+      const KkBox(
+        width: 520,
+        child: KkSequence(cjk: '起動手順', en: 'start-up', steps: _steps),
+      ),
+    );
     expect(find.text('02 / 06'), findsOneWidget);
     expect(find.text('起動手順'), findsOneWidget);
     for (int i = 1; i <= 6; i++) {
@@ -81,18 +93,17 @@ void main() {
     expect(_style(tester, '01').color, c.inkFaint);
     expect(_style(tester, 'DONE').color, c.inkDim);
     // Marks: two checks for the done steps, the critical plate for the failed one.
-    expect(
-      tester.widgetList<KkIcon>(find.byType(KkIcon)).map((KkIcon i) => i.icon).toList(),
-      <KkIconData>[KkIcons.check, KkIcons.check, KkIcons.statusCritical],
-    );
+    expect(tester.widgetList<KkIcon>(find.byType(KkIcon)).map((KkIcon i) => i.icon).toList(), <KkIconData>[
+      KkIcons.check,
+      KkIcons.check,
+      KkIcons.statusCritical,
+    ]);
     expect(find.byType(KkBlink), findsOneWidget, reason: 'only the active mark blinks');
   });
 
   testWidgets('progress follows the done share unless given; the level colours the bar', (WidgetTester tester) async {
     CustomPainter bar() => tester
-        .widget<CustomPaint>(
-          find.descendant(of: find.byType(KkSequence), matching: find.byType(CustomPaint)).first,
-        )
+        .widget<CustomPaint>(find.descendant(of: find.byType(KkSequence), matching: find.byType(CustomPaint)).first)
         .painter!;
     await pumpKk(tester, const KkBox(width: 520, child: KkSequence(steps: _steps)));
     // ignore: avoid_dynamic_calls
@@ -122,9 +133,54 @@ void main() {
     expect(seq.right - bar2.right, 13);
   });
 
+  testWidgets('a step keeps the columns of its state word and its time, and their gaps, when they are empty', (
+    WidgetTester tester,
+  ) async {
+    await pumpKk(
+      tester,
+      const KkBox(
+        width: 520,
+        child: KkSequence(
+          steps: <KkSequenceStep>[
+            KkSequenceStep(cjk: '電源投入', en: 'power on', status: KkStepStatus.done, time: '14:00:02Z'),
+            KkSequenceStep(cjk: '自己診断', en: 'self test', status: KkStepStatus.active),
+            KkSequenceStep(cjk: '冷却循環', en: 'coolant loop', stateLabel: ''),
+            KkSequenceStep(cjk: '外部同期', en: 'external sync', stateLabel: '', time: '14:00:09Z'),
+          ],
+        ),
+      ),
+    );
+    // The grid of the design is 22 / 16 / 1fr / auto / auto with 12px between every two columns. A column with
+    // nothing in it is 0 wide and keeps its gap, so the title column is as far from the edge in every row.
+    // Inside the border the row runs from 1 to 519, and its 12px padding ends at 507.
+    Rect rect(String text) => tester.getRect(find.text(text));
+    // The title column of the step with [cjk]: the line of the two titles is as wide as the column.
+    Rect titles(String cjk) => tester.getRect(find.ancestor(of: find.text(cjk), matching: find.byType(KkRow)).first);
+    expect(titles('電源投入').left, 1 + 12 + 22 + 12 + 16 + 12);
+
+    // State word and time: | titles | 12 | DONE | 12 | time |.
+    expect(rect('14:00:02Z').right, 507);
+    expect(rect('14:00:02Z').left - rect('DONE').right, closeTo(12, 1e-6));
+    expect(rect('DONE').left - titles('電源投入').right, closeTo(12, 1e-6));
+    // No time: the state word stops 12px short of where a time would end, 24px from the edge of the row.
+    expect(rect('ACTIVE').right, 507 - 12);
+    expect(rect('ACTIVE').left - titles('自己診断').right, closeTo(12, 1e-6));
+    // Neither: two empty columns and their gaps, 36px from the edge of the row.
+    expect(titles('冷却循環').right, 507 - 24);
+    // No state word: the time stays in its column.
+    expect(rect('14:00:09Z').right, 507);
+    expect(rect('14:00:09Z').left - titles('外部同期').right, closeTo(24, 1e-6));
+  });
+
   testWidgets('steps can be pressed, with the pointer and from the keyboard', (WidgetTester tester) async {
     final List<int> taps = <int>[];
-    await pumpKk(tester, KkBox(width: 520, child: KkSequence(steps: _steps, onStepTap: taps.add)));
+    await pumpKk(
+      tester,
+      KkBox(
+        width: 520,
+        child: KkSequence(steps: _steps, onStepTap: taps.add),
+      ),
+    );
     await tester.tap(find.text('EXTERNAL SYNC'));
     expect(taps, <int>[3]);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -136,7 +192,14 @@ void main() {
   });
 
   testWidgets('fills a fixed height and scrolls its steps', (WidgetTester tester) async {
-    await pumpKk(tester, const KkBox(width: 520, height: 160, child: KkSequence(cjk: '手順', steps: _steps)));
+    await pumpKk(
+      tester,
+      const KkBox(
+        width: 520,
+        height: 160,
+        child: KkSequence(cjk: '手順', steps: _steps),
+      ),
+    );
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.byType(KkSequence)), const Size(520, 160));
     final double before = tester.getCenter(find.text('POWER ON')).dy;
@@ -187,7 +250,10 @@ void main() {
     // It is 300px wide at least when nothing forces it narrower.
     await pumpKk(
       tester,
-      const KkRow(cross: KkCrossAlign.start, children: <Widget>[KkSequence(steps: <KkSequenceStep>[])]),
+      const KkRow(
+        cross: KkCrossAlign.start,
+        children: <Widget>[KkSequence(steps: <KkSequenceStep>[])],
+      ),
     );
     expect(tester.getSize(find.byType(KkSequence)).width, 300);
   });

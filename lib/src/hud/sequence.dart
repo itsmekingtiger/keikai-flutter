@@ -48,14 +48,7 @@ enum KkStepStatus {
 /// One step of a [KkSequence].
 @immutable
 class KkSequenceStep {
-  const KkSequenceStep({
-    this.cjk,
-    this.en,
-    this.note,
-    this.status = KkStepStatus.pending,
-    this.time,
-    this.stateLabel,
-  });
+  const KkSequenceStep({this.cjk, this.en, this.note, this.status = KkStepStatus.pending, this.time, this.stateLabel});
 
   final String? cjk;
   final String? en;
@@ -296,9 +289,14 @@ class _StepRow extends StatelessWidget {
                     ),
                   ),
                 ),
+                // The columns of the state word and of the time are there in every step, as in the grid of the
+                // design (22 / 16 / 1fr / auto / auto): one with nothing in it is 0 wide and keeps its gap, so the
+                // titles end at the same distance from the edge of a row whichever of the two it has.
                 if (word.isNotEmpty)
-                  KkText.en(word, size: 10, weight: FontWeight.w700, spacing: 0.16, color: stateInk),
-                if (time != null) KkText.num(time, size: 11, color: dimInk),
+                  KkText.en(word, size: 10, weight: FontWeight.w700, spacing: 0.16, color: stateInk)
+                else
+                  const SizedBox.shrink(),
+                if (time != null) KkText.num(time, size: 11, color: dimInk) else const SizedBox.shrink(),
               ],
             ),
           ),
@@ -315,7 +313,12 @@ class _StepRow extends StatelessWidget {
       ?time,
     ].join(' ');
     final ValueChanged<int>? tap = onTap;
-    if (tap == null) return Semantics(label: label, child: ExcludeSemantics(child: row(false)));
+    if (tap == null) {
+      return Semantics(
+        label: label,
+        child: ExcludeSemantics(child: row(false)),
+      );
+    }
     return KkPressable(
       onPressed: () => tap(index),
       semanticLabel: label,
