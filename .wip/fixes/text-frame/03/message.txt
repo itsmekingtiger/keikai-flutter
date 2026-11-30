@@ -1,3 +1,0 @@
-Let KkTate take pointer events over its column
-
-RenderKkTate is a leaf that paints text but did not answer hit tests, so a GestureDetector, a Listener or an unfilled KkBox around vertical text never saw the pointer, unlike the same widgets around horizontal text. It now takes hits over its whole box, as a paragraph does.

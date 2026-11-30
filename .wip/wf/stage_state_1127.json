@@ -28,8 +28,10 @@
   "attack:screen-split": "done",
   "repair:tokens-colors": "done",
   "fix:text-frame": "done",
-  "repair:screen-split": "stopped",
-  "attack:text-frame": "stopped"
+  "repair:screen-split": "done",
+  "attack:text-frame": "done",
+  "attack:flex": "stopped",
+  "fix:box-layers": "stopped"
  },
  "wf_8b33d8cd-073": {
   "repair:hud-panel": "done",

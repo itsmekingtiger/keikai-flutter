@@ -1,10 +1,52 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui show Image;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
 
 import 'layout_util.dart';
 
 const Color _red = Color(0xFFFF0000);
+const Color _green = Color(0xFF00FF00);
 const Color _blue = Color(0xFF0000FF);
+
+/// The picture of a repaint boundary, read as one mark for every pixel: `R`
+/// for red, `G` for green, `B` for blue and `.` for anything else.
+class _Shot {
+  _Shot(this._bytes, this.width, this.height);
+
+  final ByteData _bytes;
+  final int width;
+  final int height;
+
+  String _mark(int x, int y) => switch (_bytes.getUint32((y * width + x) * 4)) {
+    0xFF0000FF => 'R',
+    0x00FF00FF => 'G',
+    0x0000FFFF => 'B',
+    _ => '.',
+  };
+
+  String row(int y) => <String>[for (int x = 0; x < width; x++) _mark(x, y)].join();
+
+  String column(int x) => <String>[for (int y = 0; y < height; y++) _mark(x, y)].join();
+}
+
+/// What the repaint boundary [id] painted, at one pixel for a logical pixel.
+Future<_Shot> _shoot(WidgetTester tester, String id) async {
+  final RenderRepaintBoundary boundary = tester.renderObject<RenderRepaintBoundary>(byId(id));
+  late _Shot shot;
+  await tester.runAsync(() async {
+    final ui.Image image = await boundary.toImage();
+    shot = _Shot((await image.toByteData())!, image.width, image.height);
+    image.dispose();
+  });
+  return shot;
+}
+
+/// A child that is larger than any box around it and overflows it on every
+/// side.
+Widget _spill(Widget child) => OverflowBox(minWidth: 300, maxWidth: 300, minHeight: 300, maxHeight: 300, child: child);
 
 void main() {
   group('KkBox layout', () {
@@ -504,6 +546,134 @@ void main() {
       final RenderKkBox r = tester.renderObject<RenderKkBox>(byId('box'));
       expect(r.describeApproximatePaintClip(r.child!), const Rect.fromLTWH(0, 0, 50, 50));
       expect(r.clip, isTrue);
+    });
+
+    testChecked('the clip is the padding box: a child that overflows leaves the border alone', (
+      WidgetTester tester,
+    ) async {
+      // Every side has its own width. The child covers the whole box and more,
+      // once in the picture of the box and once in a layer of its own.
+      for (final bool layer in <bool>[false, true]) {
+        const Widget ink = ColoredBox(color: _green);
+        await pumpRaw(
+          tester,
+          RepaintBoundary(
+            key: const ValueKey<String>('shot'),
+            child: KkBox(
+              key: const ValueKey<String>('box'),
+              width: 100,
+              height: 50,
+              clip: true,
+              decoration: const KkDecoration(
+                fill: _blue,
+                edges: KkEdges(
+                  top: KkSide(_red, width: 4),
+                  right: KkSide(_red, width: 3),
+                  bottom: KkSide(_red, width: 2),
+                  left: KkSide(_red, width: 1),
+                ),
+              ),
+              child: _spill(layer ? const RepaintBoundary(child: ink) : ink),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        final _Shot shot = await _shoot(tester, 'shot');
+        expect(shot.column(50), 'R' * 4 + 'G' * 44 + 'R' * 2, reason: 'layer: $layer');
+        expect(shot.row(25), 'R' * 1 + 'G' * 96 + 'R' * 3, reason: 'layer: $layer');
+        // The corners belong to the border as well.
+        expect(shot.row(0), 'R' * 100, reason: 'layer: $layer');
+        expect(shot.row(49), 'R' * 100, reason: 'layer: $layer');
+        final RenderKkBox r = tester.renderObject<RenderKkBox>(byId('box'));
+        expect(r.describeApproximatePaintClip(r.child!), const Rect.fromLTRB(1, 4, 97, 48));
+      }
+    });
+
+    testChecked('padding is inside the clip, and a box without a clip is not cut at all', (WidgetTester tester) async {
+      Widget build({required bool clip}) => Padding(
+        padding: const EdgeInsets.all(10),
+        child: RepaintBoundary(
+          key: const ValueKey<String>('shot'),
+          child: KkBox(
+            key: const ValueKey<String>('box'),
+            width: 40,
+            height: 20,
+            clip: clip,
+            padding: const EdgeInsets.all(5),
+            decoration: KkDecoration(fill: _blue, edges: KkEdges.line(_red, width: 2)),
+            child: _spill(const ColoredBox(color: _green)),
+          ),
+        ),
+      );
+      await pumpRaw(tester, build(clip: true));
+      _Shot shot = await _shoot(tester, 'shot');
+      expect(shot.row(10), 'R' * 2 + 'G' * 36 + 'R' * 2);
+      expect(shot.column(20), 'R' * 2 + 'G' * 16 + 'R' * 2);
+      await pumpRaw(tester, build(clip: false));
+      shot = await _shoot(tester, 'shot');
+      expect(shot.row(10), 'G' * 40);
+      expect(shot.column(20), 'G' * 20);
+      final RenderKkBox r = tester.renderObject<RenderKkBox>(byId('box'));
+      expect(r.describeApproximatePaintClip(r.child!), isNull);
+    });
+
+    testChecked('a clipped box that is all border shows nothing of its child', (WidgetTester tester) async {
+      // 6 wide with a border of 4 on either side: the left side takes 4 and
+      // the right side the 2 that are left.
+      await pumpRaw(
+        tester,
+        RepaintBoundary(
+          key: const ValueKey<String>('shot'),
+          child: KkBox(
+            key: const ValueKey<String>('box'),
+            width: 6,
+            height: 30,
+            clip: true,
+            decoration: KkDecoration(fill: _blue, edges: KkEdges.line(_red, width: 4)),
+            child: _spill(const ColoredBox(color: _green)),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      final _Shot shot = await _shoot(tester, 'shot');
+      for (int y = 0; y < 30; y++) {
+        expect(shot.row(y), 'R' * 6, reason: 'row $y');
+      }
+      final RenderKkBox r = tester.renderObject<RenderKkBox>(byId('box'));
+      expect(r.describeApproximatePaintClip(r.child!), const Rect.fromLTRB(4, 4, 4, 26));
+    });
+
+    testChecked('a child is not hit where the clip hides it', (WidgetTester tester) async {
+      // The child is moved 10 up, over the top border and out of the box, and
+      // is still as large as the room inside the border.
+      int taps = 0;
+      Widget build({required bool clip}) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: KkBox(
+          width: 100,
+          height: 50,
+          clip: clip,
+          edges: KkEdges.line(_red, width: 4),
+          child: Transform.translate(
+            offset: const Offset(0, -10),
+            child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => taps++),
+          ),
+        ),
+      );
+      await pumpRaw(tester, build(clip: true));
+      // On the top border, where the clip hides the child.
+      await tester.tapAt(const Offset(70, 22));
+      expect(taps, 0);
+      // Inside the border.
+      await tester.tapAt(const Offset(70, 25));
+      expect(taps, 1);
+      // Without a clip the child shows over the border and is hit there.
+      await pumpRaw(tester, build(clip: false));
+      await tester.tapAt(const Offset(70, 22));
+      expect(taps, 2);
+      // Outside the box it is not hit either way.
+      await tester.tapAt(const Offset(70, 15));
+      expect(taps, 2);
     });
 
     testChecked('paints a full decoration in both orders without error', (WidgetTester tester) async {

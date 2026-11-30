@@ -68,19 +68,20 @@ Each group goes fix, attack (a second agent tries to break the fixes), repair. S
 
 Landed on main (all three stages done): motion-core (14), scroll (6), flex (5 fixes, attack still owed),
 pressable (8), hud-readouts (10), theme-app (4), painting (15), and on 11-30 effects (6), grid (6),
-hud-panel (13), ctl-plates (9), tokens-colors (4); goldens regenerated after each batch.
+hud-panel (13), ctl-plates (9), tokens-colors (4), screen-split (14), text-frame (5, attack found nothing);
+goldens regenerated after each batch.
 
-Not landed, in WORK and in `$O/fixes` (state at 11-30 14:50 UTC, see section 11 for the running workflows):
+Not landed, in WORK and in `$O/fixes` (state at 11-30 15:05 UTC, see section 11 for the running workflows):
 
 | group | files | snapshots | done | next |
 | --- | --- | --- | --- | --- |
-| screen-split | lib/src/layout/screen.dart, split.dart | 01-10 fix, 11-14+ repair | fix, attack (4 problems) | repair running in fix-7a |
-| text-frame | lib/src/widgets/text.dart, frame.dart | 01-05 | fix | attack running in fix-7a, repair |
 | hud-matrix-log | lib/src/hud/hex_matrix, sequence, data_log | 01-09 | fix | attack running in fix-7b, repair |
 | ctl-choice | lib/src/controls/segmented, chip, radio, switch | 01-09 | fix | attack running in fix-7b, repair |
+| box-layers | lib/src/layout/box.dart, ... | none yet | - | fix running in fix-7a lane 1, attack, repair |
 
-Not started: box-layers (fix-7a lane 1), hud-alarms (fix-7b lane 1), ctl-slider, ctl-feedback (fix-7b lane 2).
-Owed: the attack of the five flex fixes that are on main (fix-7a lane 2, after screen-split).
+Not started: hud-alarms (fix-7b lane 1), ctl-slider, ctl-feedback (fix-7b lane 2).
+Running: the attack of the five flex fixes that are on main (fix-7a lane 2), then their repair.
+Pending by hand: text-frame finding 132 (`$N/tf/pending-132`, see 11.2 and follow-up 11).
 
 Not reviewed at all: inputs, shell, charts, diagram, table. The find scripts are ready: `N/wf/keikai-find-3.js`
 (inputs x4, shell x4), `keikai-find-4.js` (charts x4, diagram x4), `keikai-find-5.js` (table x3).
@@ -223,3 +224,54 @@ made by `test/example/capture_test.dart` with `--update-goldens` and `tool/assem
 - Throughput: fix-7a needs about 4 more hours (lane 1: text-frame attack, repair, box-layers x3), fix-7b about
   6 (lane 2: ctl-choice attack, repair, ctl-slider x3, ctl-feedback x3). find-3 starts when one has finished.
 
+  11. Feet of KkRadar, KkTrace, KkWaterfall: in bundle.css `.kk-wgt-foot` (400, line 1641) sits with the widget
+      frame that Radar (1715) and Waterfall (1802) use, `.kk-chart__legend` (500, line 2056) belongs to
+      TimeSeries/BarChart. KkChartFrame gives all of them 500. Decide together with pending-132 (the charts
+      sheet goldens change if they go to 400).
+- 14:52 UTC: wip/review-state = 6b1a076 (screen-split 01-14, text-frame 01-05, hud-matrix-log 01-09, ctl-choice
+  01-09, pending text-frame-132). Waiter brrlwsvnd exits when repair:screen-split is done; next self check-in
+  trig_01FqL7CQk2szhvi1uD2SNkaB at 15:47 UTC.
+
+### 11.3 screen-split landed (replayed 14:55 UTC)
+
+- Commits 5e051d2 .. 9f03328 (01-14) plus one goldens commit (layout_sheet x2: divider 213.6 -> 214 and
+  91.2 -> 91, labels move with it). Old goldens in `N/gold-before-1130c`.
+- The repair could not repair problems 1 and 2 of the attack inside split.dart and screen.dart; it documented
+  and pinned them. Follow-up group "least-extent fill" (run when flex.dart is free, i.e. after the flex repair):
+  12. The stretch must stay a least extent (an exact one makes the pane a relayout boundary and the split or
+      screen no longer grows with its content). So what fills must fill a least extent that has no limit:
+      - lib/src/hud/fill_column.dart:112: hand the body max(0, constraints.minHeight - used) as least height
+        when the height is not tight.
+      - lib/src/layout/flex.dart:495 (boundedMain): share minMain - allocated - gaps among flexible children
+        when the main axis has a minimum and no limit.
+      - lib/src/shell/sheet.dart:187: pin at constraints.minHeight when minHeight > 0 and no height limit.
+      - lib/src/charts/plot.dart:823, lib/src/table/frame.dart:202, lib/src/table/band.dart:457 decide on
+        hasTightHeight too.
+      - _KkFillScroll in screen.dart hands nav and side KkBox(minHeight: region): with the change a spacer
+        column pushes with scrollNav left on as well.
+      - Update together: tests 'what takes up spare room only at an exact extent keeps its own size in the
+        stretched pane' (split_test.dart:804), 'without a height limit a spacer shares nothing out and a sheet
+        has its foot row under its body' (screen_test.dart:340), `expect(rectOf(tester, 'bottom').top, 48 + 56)`
+        (screen_test.dart:279), docs of KkSplit, KkScreen, scrollNav, scrollSide. The growth tests
+        (split_test.dart:761, screen_test.dart:406) must keep passing.
+  13. flex.dart:544-558 lays stretch children out again at an exact cross size: KkRow(cross: stretch) with two
+      KkExpanded children in a vertical scroll view, one child growing 100 -> 500 leaves the row at 300 (same
+      growth defect as findings 111/114). Check whether the flex attack reports it.
+  14. Small: a double tap on the KkSplit handle sets initialRatio also where the divider cannot move; the
+      handle's own 1px line is not snapped to device pixels; the pixel-scale rule is copied from
+      RenderKkGrid._pixelScale (a shared helper belongs to another file); a test that pumps a RawView with
+      wrapWithView: false must be the last group of its file (grid_test.dart has one in the middle).
+- New API to note in the changelog: KkScreen.scrollNav / scrollSide (default true), RenderKkSplit.hasMainLimit,
+  RenderKkSplit.devicePixelRatio, intrinsic sizes of RenderKkScreen.
+
+### 11.4 15:08 UTC
+
+- main = 093fba6: screen-split 01-14 (5e051d2..9f03328), goldens dcb918a, changelog d8bc5de, then text-frame
+  01-05 (c163797..093fba6; its attack found nothing, no repair, no golden changes). Analyze clean, 2,439 tests.
+- Canvas at version 15 (Layout artboard: `/_blob/e4ed901f05d693d97c3fbb487b55c23c`). WORK goldens equal REPO's.
+- The text-frame attack confirms finding 132 and adds: the stylesheet has no legend rule of its own for the
+  graph, sequence, radar, waterfall or trace feet, so all of them are `.kk-wgt-foot` (400); only chart legends
+  (`.kk-chart__legend`) are 500. Follow-up group "foot-weight": apply `$N/tf/pending-132` (frame.dart + test),
+  the plot.dart companion, and let KkRadar, KkTrace, KkWaterfall ask for 400; goldens diagram_sheet x2,
+  app_diagram and charts_sheet x2 change.
+- fix-7a now: lane 1 fix:box-layers (then attack, repair), lane 2 attack:flex (then repair). About 2.5 hours.

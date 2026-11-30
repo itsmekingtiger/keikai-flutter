@@ -64,7 +64,9 @@ class KkBox extends SingleChildRenderObjectWidget {
   /// The full decoration. Mutually exclusive with [fill] and [edges].
   final KkDecoration? decoration;
 
-  /// Clip the child to the box.
+  /// Clip the child to the box inside its border, as CSS `overflow: hidden`
+  /// clips to the padding box: a child that overflows covers the [padding]
+  /// and never the border.
   final bool clip;
 
   /// Whether the box itself takes pointer events. Defaults to true when it has
@@ -326,6 +328,8 @@ class RenderKkBox extends RenderBox with RenderObjectWithChildMixin<RenderBox> {
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
     final RenderBox? c = child;
     if (c == null) return false;
+    // What the clip hides is not hit.
+    if (_clip && !_clipRect.contains(position)) return false;
     final BoxParentData pd = c.parentData! as BoxParentData;
     return result.addWithPaintOffset(
       offset: pd.offset,
@@ -335,6 +339,23 @@ class RenderKkBox extends RenderBox with RenderObjectWithChildMixin<RenderBox> {
   }
 
   final LayerHandle<ClipRectLayer> _clipLayer = LayerHandle<ClipRectLayer>();
+
+  /// What a clipped child is cut to: the box inside its border, which is the
+  /// padding box that CSS `overflow: hidden` clips to.
+  ///
+  /// A box can be laid out thinner than its own border. The sides then share
+  /// the room as [KkEdges.paint] gives it to them, top and left first, and the
+  /// rectangle is empty: such a box is all border and shows nothing of its
+  /// child.
+  Rect get _clipRect {
+    final KkEdges? edges = _decoration?.edges;
+    if (edges == null || edges.isNone) return Offset.zero & size;
+    final double top = math.max(0, math.min(edges.top.width, size.height));
+    final double bottom = math.max(0, math.min(edges.bottom.width, size.height - top));
+    final double left = math.max(0, math.min(edges.left.width, size.width));
+    final double right = math.max(0, math.min(edges.right.width, size.width - left));
+    return Rect.fromLTRB(left, top, size.width - right, size.height - bottom);
+  }
 
   void _paintChild(PaintingContext context, Offset offset) {
     final RenderBox? c = child;
@@ -347,10 +368,12 @@ class RenderKkBox extends RenderBox with RenderObjectWithChildMixin<RenderBox> {
     final KkDecoration? d = _decoration;
     d?.paintBackground(context.canvas, rect);
     if (_clip && child != null) {
+      // The border is painted under the child, so the clip keeps the child
+      // off it.
       _clipLayer.layer = context.pushClipRect(
         needsCompositing,
         offset,
-        Offset.zero & size,
+        _clipRect,
         _paintChild,
         oldLayer: _clipLayer.layer,
       );
@@ -368,7 +391,7 @@ class RenderKkBox extends RenderBox with RenderObjectWithChildMixin<RenderBox> {
   }
 
   @override
-  Rect? describeApproximatePaintClip(RenderObject child) => _clip ? Offset.zero & size : null;
+  Rect? describeApproximatePaintClip(RenderObject child) => _clip ? _clipRect : null;
 }
 
 /// A plated surface: an [edge] coloured plate in [shape] with a [fill] plate

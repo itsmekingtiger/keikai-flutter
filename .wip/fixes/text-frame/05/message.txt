@@ -1,3 +1,0 @@
-Leave an empty title out of KkWidgetHead and KkWidgetFrame
-
-KkWidgetHead added its title, subtitle and meta whenever they were not null, and KkWidgetFrame decided by the same test whether it has a head. An empty string therefore left an empty text and its gap in the head, and a frame whose titles were empty strings grew a blank head band with its divider. Empty strings now count as absent in both, as they already do in KkLabel and the panel head.

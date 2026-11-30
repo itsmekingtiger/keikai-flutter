@@ -1,3 +1,0 @@
-Set KkTate in the vertical glyph forms of its face
-
-KkTate laid every character out as horizontal text, so in a panel spine or a heading stem the long vowel mark was a horizontal dash, brackets and dashes did not turn, and commas, full stops and small kana stayed at the lower left of their cell. The painter of each character now asks the font for its `vert` feature, which both bundled display faces carry, so the glyphs drawn for a column are used. Characters and faces without a vertical form are set as before, and a style can turn the feature off again.

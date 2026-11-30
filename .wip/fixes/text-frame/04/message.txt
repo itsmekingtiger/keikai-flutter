@@ -1,3 +1,0 @@
-Put one gap, not two, between KkWidgetHead's subtitle and meta
-
-The head row held a spacer between the titles and the meta, and the row put its 8px gap on both sides of it. Subtitle and meta were never closer than 16px, and a head without meta or trailing ended in a spare gap, so a head sized to its content was 8px wider than the stylesheet's and one that was just wide enough had the end of its meta cut off. The gaps are now placed between the parts, and the spacer only adds the free space to the gap before the meta, as `margin-left: auto` does.

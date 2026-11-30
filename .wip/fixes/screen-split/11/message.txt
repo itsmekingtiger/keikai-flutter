@@ -1,3 +1,0 @@
-Document and test the least extent KkSplit gives a stretched pane
-
-Without a cross-axis limit the shorter pane is told to be at least as large as the other one, with no upper limit, so that the split hears of it when the pane's content grows. What takes up spare room only when the extent is exact (a panel's body, a spacer in a column, a sheet's body above its foot row) therefore keeps its own size in such a pane, which the class doc did not say and no test covered. The doc now says what a pane is given with and without a limit, and tests pin those constraints and that the split grows with what is inside a panel in the stretched pane.
