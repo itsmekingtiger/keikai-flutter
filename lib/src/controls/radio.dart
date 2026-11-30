@@ -67,6 +67,9 @@ class KkRadioGroup<T> extends StatefulWidget {
 }
 
 class _KkRadioGroupState<T> extends State<KkRadioGroup<T>> {
+  /// The gap between a mark and the focus ring around it.
+  static const double _ringOffset = 2;
+
   final List<FocusNode> _nodes = <FocusNode>[];
 
   @override
@@ -149,9 +152,23 @@ class _KkRadioGroupState<T> extends State<KkRadioGroup<T>> {
     }
     if (target != null && target != current) {
       _nodes[target].requestFocus();
+      _reveal(target);
       _choose(target);
     }
     return KeyEventResult.handled;
+  }
+
+  /// Scrolls the scroll views around the group as far as it takes to show
+  /// option [index] and the focus ring around its mark, whichever edge the
+  /// option is beyond.
+  ///
+  /// Tab traversal brings the option it lands on into view. The keys that
+  /// move the choice are handled here, so they have to do it themselves.
+  void _reveal(int index) {
+    final RenderObject? box = _nodes[index].context?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final double reach = _ringOffset + KeikaiTheme.of(context).metrics.stroke2;
+    box.showOnScreen(rect: (Offset.zero & box.size).inflate(reach));
   }
 
   @override
@@ -206,7 +223,7 @@ class _KkRadioGroupState<T> extends State<KkRadioGroup<T>> {
               children: <Widget>[
                 KkFocusRing(
                   visible: s.focused,
-                  offset: 2,
+                  offset: _ringOffset,
                   width: m.stroke2,
                   child: CustomPaint(
                     size: const Size.square(16),
