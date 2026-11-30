@@ -73,6 +73,9 @@ class KkHeading extends StatelessWidget {
     final String? id = code;
     final String? latin = en;
     final bool hasTop = id != null || latin != null;
+    // The stem is set at a line height of 1.02: a column that wide, for the
+    // glyphs as large as the text scale of the device makes them.
+    final double stemColumn = MediaQuery.textScalerOf(context).scale(stemSize * theme.type.scale) * 1.02;
 
     return Semantics(
       header: true,
@@ -89,7 +92,7 @@ class KkHeading extends StatelessWidget {
                 padding: EdgeInsets.only(right: m.space2),
                 edges: KkEdges(right: KkSide(mark, width: m.stroke2)),
                 alignment: Alignment.topLeft,
-                child: KkTate(vertical, size: stemSize, color: mark, columnWidth: stemSize * theme.type.scale * 1.02),
+                child: KkTate(vertical, size: stemSize, color: mark, columnWidth: stemColumn),
               ),
             if (hasTop)
               KkRow(
