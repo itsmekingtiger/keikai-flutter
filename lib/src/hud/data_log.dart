@@ -86,6 +86,10 @@ class KkDataLog extends StatefulWidget {
   });
 
   /// The lines, oldest first (or newest first with [newestFirst]).
+  ///
+  /// The list is read each time the log is built with it, so its owner can
+  /// keep one list, add to it and build again as well as pass a new list
+  /// every time.
   final List<KkLogEntry> entries;
 
   /// Column head labels, in order: time, source, level, message.
@@ -136,6 +140,16 @@ class KkDataLog extends StatefulWidget {
 
 class _KkDataLogState extends State<KkDataLog> {
   ScrollController? _own;
+
+  /// The lines as they were when the log was last given its list, their keys (see [_keysOf]) and where the line
+  /// with each key is. The rows are built from these and new lines are found against them, not against
+  /// [KkDataLog.entries]: that may be one list which its owner adds to, and the widget before this one then
+  /// holds the very same lines.
+  List<KkLogEntry> _entries = const <KkLogEntry>[];
+  List<Object> _keys = const <Object>[];
+  Map<Object, int> _indexOf = const <Object, int>{};
+
+  /// The keys of the lines that are new and have not wiped in yet.
   final Set<Object> _fresh = <Object>{};
 
   /// Whether the view is held at the newest line. It is from the start, lets go when the reader scrolls away
@@ -200,18 +214,51 @@ class _KkDataLogState extends State<KkDataLog> {
     return false;
   }
 
+  /// Whether [KkDataLog.entries] still has the lines that were read last, each in its place. A line that is
+  /// equal to the one read last and not the same object takes its place in [_entries].
+  ///
+  /// The lines are compared and nothing is made, so a log that is built again and again with the lines it has
+  /// costs little.
+  bool _unchanged() {
+    final List<KkLogEntry> entries = widget.entries;
+    if (entries.length != _entries.length) return false;
+    for (int i = 0; i < entries.length; i++) {
+      final KkLogEntry entry = entries[i];
+      if (identical(entry, _entries[i])) continue;
+      if (entry != _entries[i]) return false;
+      _entries[i] = entry;
+    }
+    return true;
+  }
+
+  /// Reads [KkDataLog.entries]. With [findNew], the lines whose key was not there at the last reading are new.
+  void _read({required bool findNew}) {
+    final List<KkLogEntry> entries = List<KkLogEntry>.of(widget.entries);
+    final List<Object> keys = _keysOf(entries, newestFirst: widget.newestFirst);
+    final Map<Object, int> indexOf = <Object, int>{for (int i = 0; i < keys.length; i++) keys[i]: i};
+    if (findNew && widget.animateNew) {
+      for (final Object key in keys) {
+        if (!_indexOf.containsKey(key)) _fresh.add(key);
+      }
+    }
+    _fresh.removeWhere((Object key) => !indexOf.containsKey(key));
+    _entries = entries;
+    _keys = keys;
+    _indexOf = indexOf;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _read(findNew: false);
+  }
+
   @override
   void didUpdateWidget(KkDataLog oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (identical(oldWidget.entries, widget.entries)) return;
-    final Set<Object> before = _keysOf(oldWidget.entries, newestFirst: oldWidget.newestFirst).toSet();
-    final Set<Object> now = _keysOf(widget.entries, newestFirst: widget.newestFirst).toSet();
-    if (widget.animateNew) {
-      for (final Object key in now) {
-        if (!before.contains(key)) _fresh.add(key);
-      }
-    }
-    _fresh.removeWhere((Object key) => !now.contains(key));
+    // The list is read whether or not it is the one the log had: its owner may have added to it.
+    if (oldWidget.newestFirst == widget.newestFirst && _unchanged()) return;
+    _read(findNew: true);
   }
 
   @override
@@ -228,7 +275,10 @@ class _KkDataLogState extends State<KkDataLog> {
     final KeikaiThemeData theme = KeikaiTheme.of(context);
     final KkColors c = theme.colors;
     final KkMetrics m = theme.metrics;
-    final List<KkLogEntry> entries = widget.entries;
+    // What the rows are built from, also the rows that the list builds later, as they scroll into view.
+    final List<KkLogEntry> entries = _entries;
+    final List<Object> keys = _keys;
+    final Map<Object, int> indexOf = _indexOf;
 
     Widget head(int column) => KkText.en(
       column < widget.headers.length ? widget.headers[column] : '',
@@ -257,9 +307,6 @@ class _KkDataLogState extends State<KkDataLog> {
         ],
       ),
     );
-
-    final List<Object> keys = _keysOf(entries, newestFirst: widget.newestFirst);
-    final Map<Object, int> indexOf = <Object, int>{for (int i = 0; i < keys.length; i++) keys[i]: i};
 
     Widget rows = ListView.builder(
       controller: _controller,

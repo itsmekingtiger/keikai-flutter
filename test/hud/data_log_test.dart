@@ -32,10 +32,11 @@ double _shownOf(WidgetTester tester, Finder inRow) {
   return clip.clipper!.getClip(clip.size).width / clip.size.width;
 }
 
-/// The messages of the rows that are built (`EVENT n` and `HEARTBEAT`), from the top.
+/// The messages of the rows on screen (`EVENT n`, `RETRY n` and `HEARTBEAT`), from the top.
 List<String> _messages(WidgetTester tester) {
+  final RegExp message = RegExp(r'^(EVENT \d+|RETRY \d+|HEARTBEAT)$');
   final List<Element> texts = find
-      .byWidgetPredicate((Widget w) => w is Text && (w.data == 'HEARTBEAT' || (w.data ?? '').startsWith('EVENT ')))
+      .byWidgetPredicate((Widget w) => w is Text && message.hasMatch(w.data ?? ''))
       .evaluate()
       .toList();
   double top(Element e) => (e.renderObject! as RenderBox).localToGlobal(Offset.zero).dy;
@@ -566,6 +567,81 @@ void main() {
       expect(controller.offset, end(), reason: 'newestFirst: $newestFirst');
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  testWidgets('a list that its owner changes in place is read again each time the log is built', (
+    WidgetTester tester,
+  ) async {
+    KkLogEntry line(int i, [String word = 'EVENT']) =>
+        KkLogEntry(id: i, time: '14:02:00Z', source: 'SEC-04', message: '$word $i');
+    final List<KkLogEntry> entries = <KkLogEntry>[for (int i = 0; i < 10; i++) line(i)];
+    late StateSetter rebuild;
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    await pumpKk(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) {
+          rebuild = setState;
+          return KkBox(
+            width: 600,
+            child: KkDataLog(entries: entries, maxHeight: 104, controller: controller, boot: false),
+          );
+        },
+      ),
+      motion: true,
+    );
+    await tester.pump(const Duration(seconds: 1));
+
+    // The usual way to feed a log: one list, add and setState.
+    for (int i = 10; i < 13; i++) {
+      rebuild(() => entries.add(line(i)));
+      await tester.pump();
+      await tester.pump();
+      expect(controller.position.maxScrollExtent, (i + 1) * 26 - 104);
+      expect(controller.offset, controller.position.maxScrollExtent, reason: 'the log follows EVENT $i');
+      expect(_shown(tester, 'EVENT $i'), 0, reason: 'EVENT $i is new');
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(_shown(tester, 'EVENT $i'), closeTo(0.4, 1e-9));
+      expect(_rowFill(tester, 'EVENT $i'), KkColors.standby.signalDim);
+      await tester.pump(const Duration(milliseconds: 1300));
+      expect(_shown(tester, 'EVENT $i'), 1);
+    }
+
+    // A rebuild with nothing changed starts nothing.
+    rebuild(() {});
+    await tester.pump();
+    expect(_messages(tester), <String>['EVENT 9', 'EVENT 10', 'EVENT 11', 'EVENT 12']);
+    for (int i = 9; i < 13; i++) {
+      expect(_shown(tester, 'EVENT $i'), 1);
+      expect(_rowFill(tester, 'EVENT $i')!.a, 0);
+    }
+
+    // A line that is replaced or removed in place shows as it is now, and is no new line.
+    rebuild(() {
+      entries[11] = line(11, 'RETRY');
+      entries.removeAt(10);
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(_messages(tester), <String>['EVENT 8', 'EVENT 9', 'RETRY 11', 'EVENT 12']);
+    expect(_shown(tester, 'RETRY 11'), 1);
+    expect(_rowFill(tester, 'RETRY 11')!.a, 0);
+
+    // Lines are dropped and the log is not built again yet: the rows that scroll into view meanwhile are those
+    // of the list as the log last read it.
+    entries.removeRange(0, 8);
+    controller.jumpTo(0);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(_messages(tester), <String>['EVENT 0', 'EVENT 1', 'EVENT 2', 'EVENT 3']);
+    rebuild(() {});
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(_messages(tester), <String>['EVENT 8', 'EVENT 9', 'RETRY 11', 'EVENT 12']);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a press that is down on a line when another line arrives still lands', (WidgetTester tester) async {
