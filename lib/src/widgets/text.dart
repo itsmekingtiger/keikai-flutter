@@ -419,7 +419,7 @@ class _KkTateLeaf extends LeafRenderObjectWidget {
 }
 
 /// The render object behind [KkTate].
-class RenderKkTate extends RenderBox {
+class RenderKkTate extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   RenderKkTate({
     required String text,
     required TextStyle style,
@@ -487,6 +487,15 @@ class RenderKkTate extends RenderBox {
       }
     }
     _painters = null;
+  }
+
+  /// The characters were shaped with the fonts there were. When a face
+  /// arrives late (a family loaded at run time, a fallback font the engine
+  /// fetches) or the fonts of the system change, they are shaped again.
+  @override
+  void systemFontsDidChange() {
+    _disposePainters();
+    super.systemFontsDidChange();
   }
 
   List<TextPainter> _ensurePainters() => _painters ??= _layOutCells();

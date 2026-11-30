@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui show Image;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
 
@@ -237,6 +239,52 @@ void main() {
       expect(stroke.height, greaterThan(stroke.width * 3));
       expect(stroke.height, greaterThan(10));
       expect(stroke.center.dx, closeTo(12, 1));
+    });
+  });
+
+  group('KkTate follows its fonts', () {
+    testWidgets('a face that arrives after the first layout is drawn in the next frame', (WidgetTester tester) async {
+      // A family of the app's own that is not loaded yet. Until it is, the engine sets the text in its stand-in
+      // face, where every character is a full em square.
+      const String family = 'Kk Late Face';
+      const KeikaiThemeData theme = KeikaiThemeData(
+        type: KkTypography(displayFamily: family, displayFallback: <String>[], package: null),
+      );
+      await pumpKk(
+        tester,
+        const KkRow(
+          shrinkWrap: true,
+          cross: KkCrossAlign.start,
+          children: <Widget>[
+            RepaintBoundary(key: _shot, child: KkTate('MM', size: 40)),
+            KkText.cjk('MM', size: 40),
+          ],
+        ),
+        theme: theme,
+      );
+      expect(tester.getSize(find.byType(KkTate)), const Size(40, 80));
+      expect(tester.getSize(find.byType(KkText)).width, 80);
+      expect((await _ink(tester, const Rect.fromLTWH(0, 0, 40, 40))).width, 40);
+
+      await tester.runAsync(() async {
+        final String root = Directory('fonts').existsSync() ? 'fonts' : '../fonts';
+        final Uint8List bytes = File('$root/SofiaSansExtraCondensed-Bold.ttf').readAsBytesSync();
+        final FontLoader loader = FontLoader(family)..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
+        await loader.load();
+      });
+      await tester.pump();
+
+      // Horizontal text is set again in the condensed face, and so is the column: an M is about half an em
+      // wide and stands in the middle of its cell.
+      final double advance = tester.getSize(find.byType(KkText)).width / 2;
+      expect(advance, inInclusiveRange(18, 24));
+      expect(tester.getSize(find.byType(KkTate)), const Size(40, 80));
+      for (final double top in <double>[0, 40]) {
+        final Rect m = await _ink(tester, Rect.fromLTWH(0, top, 40, 40));
+        expect(m.width, lessThan(advance), reason: 'the M at $top');
+        expect(m.width, greaterThan(advance - 6), reason: 'the M at $top');
+        expect(m.center.dx, closeTo(20, 1), reason: 'the M at $top');
+      }
     });
   });
 }
