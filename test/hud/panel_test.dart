@@ -838,15 +838,131 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 30));
       expect(timer.isRunning, isTrue);
-      // Out of sight the time is counted in tenths of a second.
-      expect(timer.elapsed.inMilliseconds, inInclusiveRange(89900, 90100));
+      expect(timer.elapsed, const Duration(seconds: 90));
 
       await tester.tap(find.bySemanticsLabel('Expand panel'));
       await tester.pump();
+      // The first frame of the body shows the time of that frame.
+      expect(find.textContaining('08:30'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
-      expect(timer.elapsed.inMilliseconds, inInclusiveRange(90900, 91100));
-      expect(find.textContaining('08:2'), findsOneWidget);
+      expect(timer.elapsed, const Duration(seconds: 91));
+      expect(find.textContaining('08:29'), findsOneWidget);
       // The running clock of the app stops with the tree.
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a number that changed in a hidden body is up to date on the frame the body comes back', (
+      WidgetTester tester,
+    ) async {
+      Widget panel({required bool collapsed, required double load}) => KkBox(
+        width: 300,
+        child: KkPanel(
+          cjk: '負荷',
+          collapsible: true,
+          collapsed: collapsed,
+          // No flicker that would cover the first frame of the body.
+          boot: false,
+          child: KkSteppedValue(
+            value: load,
+            builder: (BuildContext context, double shown) => KkText('load ${shown.toStringAsFixed(2)}'),
+          ),
+        ),
+      );
+      // One frame with the panel as it is described.
+      Future<void> show({required bool collapsed, required double load}) =>
+          tester.pumpWidget(kkHarness(panel(collapsed: collapsed, load: load), motion: true));
+
+      await pumpKk(tester, panel(collapsed: false, load: 0.4), motion: true);
+      expect(find.text('load 0.40'), findsOneWidget);
+      await show(collapsed: true, load: 0.4);
+      await show(collapsed: true, load: 0.9);
+      await tester.pump(const Duration(seconds: 5));
+      // One frame, the one that brings the body back.
+      await show(collapsed: false, load: 0.9);
+      expect(find.text('load 0.90'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('what blinks in a hidden body is in step with the screen when the body comes back', (
+      WidgetTester tester,
+    ) async {
+      const Key inside = ValueKey<String>('inside');
+      const Key outside = ValueKey<String>('outside');
+      await pumpKk(
+        tester,
+        const KkColumn(
+          shrinkWrap: true,
+          children: <Widget>[
+            KkBlink(key: outside, child: KkBox(width: 20, height: 20)),
+            KkBox(
+              width: 300,
+              child: KkPanel(
+                cjk: '警報',
+                collapsible: true,
+                boot: false,
+                child: KkBlink(key: inside, child: KkBox(width: 20, height: 20)),
+              ),
+            ),
+          ],
+        ),
+        motion: true,
+      );
+      double opacity(Key key) =>
+          tester.widget<Opacity>(find.descendant(of: find.byKey(key), matching: find.byType(Opacity))).opacity;
+      expect(opacity(inside), opacity(outside));
+
+      await tester.tap(find.bySemanticsLabel('Collapse panel'));
+      await tester.pump();
+      final double before = opacity(outside);
+      // Half a period of the blink: the screen has moved on to the other half.
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(opacity(outside), isNot(before));
+
+      await tester.tap(find.bySemanticsLabel('Expand panel'));
+      await tester.pump();
+      expect(find.byKey(inside), findsOneWidget);
+      expect(opacity(inside), opacity(outside));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an entrance in a body that starts collapsed never jumps from nothing to done', (
+      WidgetTester tester,
+    ) async {
+      const Key mark = ValueKey<String>('mark');
+      await pumpKk(
+        tester,
+        const KkBox(
+          width: 300,
+          child: KkPanel(
+            cjk: '発進',
+            collapsible: true,
+            initiallyCollapsed: true,
+            boot: false,
+            child: KkBoot(stagger: false, child: KkBox(key: mark, width: 100, height: 10)),
+          ),
+        ),
+        motion: true,
+      );
+      // How much of the mark the wipe shows, in sevenths.
+      int wipe() {
+        final RenderClipRect clip = tester.renderObject<RenderClipRect>(
+          find.ancestor(of: find.byKey(mark, skipOffstage: false), matching: find.byType(ClipRect)).first,
+        );
+        if (clip.clipBehavior == Clip.none) return 7;
+        return (clip.clipper!.getClip(clip.size).width / clip.size.width * 7).round();
+      }
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.tap(find.bySemanticsLabel('Expand panel'));
+      await tester.pump();
+      final List<int> seen = <int>[wipe()];
+      for (int i = 0; i < 7; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+        seen.add(wipe());
+      }
+      // The wipe has played out of sight, or it plays now, step by step. It
+      // is never blank in the first frame of the body and whole in the next.
+      expect(seen, anyOf(equals(<int>[7, 7, 7, 7, 7, 7, 7, 7]), equals(<int>[0, 1, 2, 3, 4, 5, 6, 7])));
       await tester.pumpWidget(const SizedBox());
     });
 

@@ -125,8 +125,16 @@ class KkPanel extends StatefulWidget {
 
   /// Show a toggle in the head that hides the body and the spine.
   ///
-  /// A hidden body stays in the tree and keeps its State: what runs by itself
-  /// in it, such as a countdown, runs on.
+  /// A hidden body stays in the tree and keeps its State. It is laid out and
+  /// it moves on out of sight, only not painted: a countdown counts, a meter
+  /// steps to its new value, a strobe keeps time with the rest of the screen.
+  /// So the body is up to date in the frame it comes back.
+  ///
+  /// The entrances of what is in the body (the wipe of a readout, the bars of
+  /// a chart) play once, when the body is built, shown or not: in a panel
+  /// that starts collapsed they play out of sight. They are not played again
+  /// when the body comes back. With [boot], the body itself flickers on each
+  /// time.
   final bool collapsible;
 
   /// Whether the body is hidden. When null the panel keeps this state itself.
@@ -141,7 +149,8 @@ class KkPanel extends StatefulWidget {
   /// Draw the four corner brackets.
   final bool brackets;
 
-  /// Play the entrance (wipe, head grow, body flicker) when first shown.
+  /// Play the entrance (wipe, head grow, body flicker) when first shown, and
+  /// the body flicker again each time a collapsed body comes back.
   final bool boot;
 
   /// Overrides the frame colour (signal; alert when critical; offline).
@@ -253,10 +262,16 @@ class _KkPanelState extends State<KkPanel> {
           child: body,
         );
       }
-      // A collapsed body is hidden, not removed: it takes no room, is not
-      // painted, hit, read or focused and its animations rest, but its State
-      // is kept, so a countdown in it counts on and a list stays scrolled.
-      body = Visibility(visible: !collapsed, maintainState: true, child: body);
+      // A collapsed body is hidden, not removed: it takes no room and is not
+      // painted, hit, read or focused, but its State is kept, so a countdown
+      // in it counts on and a list stays scrolled.
+      //
+      // Its tickers are left running. A muted ticker is not paused: its clock
+      // runs on and only its callbacks stop, so everything in the body would
+      // be one frame behind when it came back. A number that changed out of
+      // sight would stand at its old value in that frame, a strobe would be
+      // out of step, and an entrance would be blank and then done.
+      body = Visibility(visible: !collapsed, maintainState: true, maintainAnimation: true, child: body);
     }
 
     Widget panel = KkBox(
