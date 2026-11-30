@@ -381,7 +381,7 @@ class _RenderSegmentRow extends RenderBox
 
   /// How far the segments may be over the width there is before they give
   /// way. A box made as wide as the control asked to be is that wide only to
-  /// the last digits of a sum, and must not cost a label its last letter.
+  /// the last digits of a sum, and that is not too little room.
   static const double _slack = 0.01;
 
   bool _expand;
