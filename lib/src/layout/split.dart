@@ -495,9 +495,12 @@ class RenderKkSplit extends RenderBox
     double cross = maxCross;
     if (!crossBounded) {
       cross = math.max(minCross, math.max(crossOf(sa), crossOf(sb)));
-      // Stretch the shorter pane to the taller one, at the extent it has.
-      if (a != null && crossOf(sa) != cross) sa = layoutChild(a, _pane(mainOf(sa), cross, cross));
-      if (b != null && crossOf(sb) != cross) sb = layoutChild(b, _pane(mainOf(sb), cross, cross));
+      // Stretch the shorter pane to the taller one, at the extent it has. It
+      // is told to be at least that large and no more: a pane held to an exact
+      // size would be a relayout boundary, and the split would not be laid out
+      // again when the pane's content grows later.
+      if (a != null && crossOf(sa) < cross) sa = layoutChild(a, _pane(mainOf(sa), cross, double.infinity));
+      if (b != null && crossOf(sb) < cross) sb = layoutChild(b, _pane(mainOf(sb), cross, double.infinity));
     }
     final double main = available + handle;
     final Size size = constraints.constrain(_horizontal ? Size(main, cross) : Size(cross, main));

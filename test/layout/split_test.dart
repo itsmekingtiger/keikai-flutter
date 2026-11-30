@@ -113,6 +113,82 @@ void main() {
       expect(rectOf(tester, 'b'), const Rect.fromLTWH(0, 108, 100, 100));
     });
 
+    testChecked('without a cross-axis limit the split grows with a pane that had been stretched', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<double> extent = ValueNotifier<double>(100);
+      addTearDown(extent.dispose);
+      for (final Axis axis in Axis.values) {
+        final bool h = axis == Axis.horizontal;
+        double cross(Finder finder) => h ? tester.getSize(finder).height : tester.getSize(finder).width;
+        // A pane whose cross extent is what [extent] says, next to one of 300.
+        final Widget growing = ValueListenableBuilder<double>(
+          valueListenable: extent,
+          builder: (BuildContext context, double value, Widget? child) =>
+              h ? box('growing', null, value) : box('growing', value, null),
+        );
+        final Widget fixed = h ? box('fixed', null, 300) : box('fixed', 300, null);
+        for (final bool first in <bool>[true, false]) {
+          final String reason = '$axis, ${first ? 'first' : 'second'} pane';
+          extent.value = 100;
+          await pumpRaw(
+            tester,
+            SingleChildScrollView(
+              scrollDirection: h ? Axis.vertical : Axis.horizontal,
+              child: KkSplit(axis: axis, first: first ? growing : fixed, second: first ? fixed : growing),
+            ),
+            size: const Size(800, 600),
+            loose: false,
+          );
+          // The shorter pane is stretched to the other one.
+          expect(cross(find.byType(KkSplit)), 300, reason: reason);
+          expect(cross(byId('growing')), 300, reason: reason);
+          // It outgrows it: the split, the other pane and the handle follow.
+          extent.value = 500;
+          await tester.pump();
+          expect(tester.takeException(), isNull, reason: reason);
+          expect(cross(byId('growing')), 500, reason: reason);
+          expect(cross(find.byType(KkSplit)), 500, reason: reason);
+          expect(cross(byId('fixed')), 500, reason: reason);
+          expect(cross(_handle), 500, reason: reason);
+          // And back.
+          extent.value = 100;
+          await tester.pump();
+          expect(cross(find.byType(KkSplit)), 300, reason: reason);
+        }
+      }
+    });
+
+    testChecked('without any limit the split follows a stretched pane that grows along the main axis', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<double> width = ValueNotifier<double>(100);
+      addTearDown(width.dispose);
+      await pumpRaw(
+        tester,
+        UnconstrainedBox(
+          alignment: Alignment.topLeft,
+          child: KkSplit(
+            key: const ValueKey<String>('s'),
+            // 40 high next to 60: this pane is the one that is stretched.
+            first: ValueListenableBuilder<double>(
+              valueListenable: width,
+              builder: (BuildContext context, double value, Widget? child) => box('a', value, 40),
+            ),
+            second: box('b', 50, 60),
+          ),
+        ),
+      );
+      expect(rectOf(tester, 's').size, const Size(158, 60));
+      expect(rectOf(tester, 'a').size, const Size(100, 60));
+      width.value = 300;
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'a').size, const Size(300, 60));
+      expect(rectOf(tester, 's').size, const Size(358, 60));
+      expect(rectOf(tester, 'b').left, 308);
+    });
+
     testChecked('a split shorter than its handle shows what fits of it', (WidgetTester tester) async {
       await _pump(tester, KkSplit(first: box('a'), second: box('b')), size: const Size(5, 100));
       expect(tester.takeException(), isNull);
