@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
 
+import '../support/harness.dart';
 import 'layout_util.dart';
 
 Finder get _handle => find.byType(FocusableActionDetector);
@@ -225,6 +226,57 @@ void main() {
       }
     });
 
+    testChecked('without a cross-axis limit the shorter pane is given a least extent, not an exact one', (
+      WidgetTester tester,
+    ) async {
+      // What the pane was last laid out with.
+      BoxConstraints? given;
+      for (final Axis axis in Axis.values) {
+        final bool h = axis == Axis.horizontal;
+        // A pane that is 100 across the axis by itself, next to one of 300.
+        final Widget shorter = LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            given = constraints;
+            return h ? box('shorter', null, 100) : box('shorter', 100, null);
+          },
+        );
+        final Widget taller = h ? box('taller', null, 300) : box('taller', 300, null);
+        for (final bool first in <bool>[true, false]) {
+          final String reason = '$axis, ${first ? 'first' : 'second'} pane';
+          final KkSplit split = KkSplit(axis: axis, first: first ? shorter : taller, second: first ? taller : shorter);
+          given = null;
+          await pumpRaw(
+            tester,
+            SingleChildScrollView(scrollDirection: h ? Axis.vertical : Axis.horizontal, child: split),
+            size: const Size(808, 608),
+            loose: false,
+          );
+          expect(tester.takeException(), isNull, reason: reason);
+          // Its share along the axis, exactly. Across it the 300 of the other
+          // pane is the least it may be, and there is no limit.
+          expect(
+            given,
+            h
+                ? const BoxConstraints(minWidth: 400, maxWidth: 400, minHeight: 300)
+                : const BoxConstraints(minHeight: 300, maxHeight: 300, minWidth: 300),
+            reason: reason,
+          );
+          // The pane's own box fills that.
+          expect(tester.getSize(byId('shorter')), h ? const Size(400, 300) : const Size(300, 300), reason: reason);
+          // With a limit across the axis both panes are given exactly that.
+          given = null;
+          await pumpRaw(tester, split, size: const Size(808, 608), loose: false);
+          expect(
+            given,
+            h
+                ? const BoxConstraints.tightFor(width: 400, height: 608)
+                : const BoxConstraints.tightFor(width: 808, height: 300),
+            reason: reason,
+          );
+        }
+      }
+    });
+
     testChecked('without any limit the split follows a stretched pane that grows along the main axis', (
       WidgetTester tester,
     ) async {
@@ -321,6 +373,104 @@ void main() {
       expect(r.getMaxIntrinsicHeight(double.infinity), 108);
       expect(r.getMinIntrinsicWidth(double.infinity), 100);
       expect(r.getMaxIntrinsicWidth(300), 100);
+    });
+  });
+
+  group('what is in a pane that is stretched to the other one', () {
+    setUpAll(loadKkFonts);
+
+    testChecked('the split grows with what is inside a panel in the stretched pane', (WidgetTester tester) async {
+      final ValueNotifier<double> rows = ValueNotifier<double>(20);
+      addTearDown(rows.dispose);
+      await pumpKk(
+        tester,
+        KkScroll(
+          child: KkSplit(
+            first: KkPanel(
+              boot: false,
+              cjk: '記録',
+              child: ValueListenableBuilder<double>(
+                valueListenable: rows,
+                builder: (BuildContext context, double value, Widget? child) => box('rows', null, value),
+              ),
+            ),
+            second: box('tall', null, 300),
+          ),
+        ),
+        size: const Size(808, 600),
+        alignment: null,
+      );
+      // The panel's frame is as tall as the other pane.
+      expect(tester.getSize(find.byType(KkSplit)), const Size(808, 300));
+      expect(tester.getSize(find.byType(KkPanel)), const Size(400, 300));
+      expect(rectOf(tester, 'rows').height, 20);
+      // The rows outgrow it. A panel held to exactly 300 would hold its body to
+      // an exact height too, and nothing above the body would hear of them.
+      rows.value = 700;
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(rectOf(tester, 'rows').height, 700);
+      // The 1px frame, the 32px head and 16px of padding around the rows.
+      expect(tester.getSize(find.byType(KkPanel)), const Size(400, 766));
+      expect(tester.getSize(find.byType(KkSplit)), const Size(808, 766));
+      expect(rectOf(tester, 'tall').height, 766);
+      expect(tester.getSize(_handle).height, 766);
+      // And back.
+      rows.value = 20;
+      await tester.pump();
+      expect(tester.getSize(find.byType(KkSplit)), const Size(808, 300));
+      expect(tester.getSize(find.byType(KkPanel)), const Size(400, 300));
+    });
+
+    testChecked('what takes up spare room only at an exact extent keeps its own size in the stretched pane', (
+      WidgetTester tester,
+    ) async {
+      // The split tells the shorter pane the least it may be, not an exact
+      // extent: that is what lets it follow the pane when it grows. A column
+      // shares spare room out, and a panel hands its body the rest, only when
+      // their own height is exact, so here they keep the size of what is in
+      // them. These numbers change when those widgets fill a least height too.
+      KkSplit column() => KkSplit(
+        first: KkColumn(
+          key: const ValueKey<String>('column'),
+          children: <Widget>[box('top', null, 20), const KkSpacer(), box('bottom', null, 20)],
+        ),
+        second: box('tall', null, 300),
+      );
+      await pumpKk(tester, KkScroll(child: column()), size: const Size(808, 600), alignment: null);
+      // The column's own box is as tall as the other pane, and its spacer has
+      // nothing to share out.
+      expect(rectOf(tester, 'column'), const Rect.fromLTWH(0, 0, 400, 300));
+      expect(rectOf(tester, 'bottom'), const Rect.fromLTWH(0, 20, 400, 20));
+      KkSplit chart() => KkSplit(
+        first: const KkPanel(
+          boot: false,
+          cjk: '負荷',
+          flush: true,
+          child: KkBarChart(
+            labels: <String>['A', 'B', 'C'],
+            series: <KkSeries>[
+              KkSeries(name: 'MAIN', values: <double?>[1, 2, 3]),
+            ],
+            frame: false,
+            animate: false,
+            boot: false,
+          ),
+        ),
+        second: box('tall', null, 420),
+      );
+      await pumpKk(tester, KkScroll(child: chart()), size: const Size(808, 600), alignment: null);
+      // The panel's frame is as tall as the other pane, and the chart in it
+      // has the 140px it has by itself.
+      expect(tester.getSize(find.byType(KkPanel)), const Size(400, 420));
+      expect(tester.getSize(find.byType(KkBarChart)), const Size(398, 140));
+      // In a split that has a height both panes are given exactly that: the
+      // spacer pushes, and the chart has all the 1px frame and the 32px head
+      // leave of the panel.
+      await pumpKk(tester, KkBox(width: 808, height: 300, child: column()), size: const Size(808, 600));
+      expect(rectOf(tester, 'bottom'), const Rect.fromLTWH(0, 280, 400, 20));
+      await pumpKk(tester, KkBox(width: 808, height: 420, child: chart()), size: const Size(808, 600));
+      expect(tester.getSize(find.byType(KkBarChart)), const Size(398, 386));
     });
   });
 

@@ -21,9 +21,19 @@ import '../widgets/pressable.dart';
 /// it back at [initialRatio]. Assistive technology sees a slider that says
 /// where the divider is and moves in steps of five percent.
 ///
-/// Both panes fill the cross axis. The split needs a limit along [axis] to
-/// have something to share out; without one each pane takes its own size and
-/// the handle does not move.
+/// Both panes fill the cross axis. With a limit there each pane is given
+/// exactly that extent. Without one (a horizontal split in a page that
+/// scrolls) the split is as large as its larger pane, and the other pane is
+/// told to be at least that large, with no limit: a pane held to an exact
+/// extent could not tell the split when its content grows past it. The pane's
+/// own box fills the split then, but what takes up spare room only when the
+/// extent is exact (the body of a `KkPanel`, a spacer in a column, the body of
+/// a `KkSheet` above its foot row) keeps its own size inside it. Where the
+/// panes are to fill the split that way, give the split an extent across
+/// [axis].
+///
+/// The split needs a limit along [axis] to have something to share out;
+/// without one each pane takes its own size and the handle does not move.
 class KkSplit extends StatefulWidget {
   const KkSplit({
     super.key,
