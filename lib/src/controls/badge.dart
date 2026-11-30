@@ -113,8 +113,8 @@ class KkBadgeAnchor extends StatelessWidget {
 
   final Widget child;
 
-  /// Usually a [KkBadge].
-  final Widget badge;
+  /// Usually a [KkBadge]. With null nothing is pinned, as with [show] false.
+  final Widget? badge;
 
   /// Hide the badge without changing the layout.
   final bool show;
@@ -129,11 +129,14 @@ class KkBadgeAnchor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Widget? pinned = show ? badge : null;
+    // The child keeps its slot whether or not there is a badge, so its state
+    // lives through a badge that comes or goes.
     return _KkBadgePin(
       top: top,
       right: right,
       host: child,
-      badge: show ? IgnorePointer(child: badge) : null,
+      badge: pinned == null ? null : IgnorePointer(child: pinned),
     );
   }
 }

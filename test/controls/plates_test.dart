@@ -170,4 +170,80 @@ void main() {
       expect(presses, 1);
     });
   });
+
+  group('KkIconButton keeps its plate while a badge comes and goes', () {
+    Widget button({required int trigger, required bool badge}) => KkIconButton(
+      icon: KkIcons.refresh,
+      spinTrigger: trigger,
+      badge: badge ? const KkBadge(count: 3) : null,
+      onPressed: () {},
+      semanticLabel: 'Refresh',
+    );
+
+    /// How far round the icon is, in turns: 0, 0.25, 0.5 or 0.75 (-1 for
+    /// anything between).
+    double turned(WidgetTester tester) {
+      final Transform t = tester.widget<Transform>(
+        find.descendant(of: find.byType(KkIconButton), matching: find.byType(Transform)).first,
+      );
+      // rotationZ: sin is entry (1, 0), cos is entry (0, 0).
+      final double sin = t.transform.entry(1, 0);
+      final double cos = t.transform.entry(0, 0);
+      if (sin.abs() < 1e-9) return cos > 0 ? 0 : 0.5;
+      if (cos.abs() < 1e-9) return sin > 0 ? 0.25 : 0.75;
+      return -1;
+    }
+
+    testWidgets('a trigger that changes as the badge goes still turns the icon once', (WidgetTester tester) async {
+      await pumpKk(tester, button(trigger: 0, badge: true), motion: true);
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(turned(tester), 0);
+
+      // The press on a refresh button: the trigger moves on and the count of
+      // what was waiting is cleared, in one build.
+      await tester.pumpWidget(kkHarness(button(trigger: 1, badge: false), motion: true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(turned(tester), 0.25, reason: '160ms into the 0.6s turn the icon is a quarter round');
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(turned(tester), 0.5);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(turned(tester), 0, reason: 'a full turn ends where it began');
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('a badge that comes or goes during a turn does not stop it', (WidgetTester tester) async {
+      await pumpKk(tester, button(trigger: 0, badge: false), motion: true);
+      await tester.pumpWidget(kkHarness(button(trigger: 1, badge: false), motion: true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(turned(tester), 0.25);
+
+      await tester.pumpWidget(kkHarness(button(trigger: 1, badge: true), motion: true));
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(find.byType(KkBadge), findsOneWidget);
+      expect(turned(tester), 0.25, reason: 'still 170ms into the turn');
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(turned(tester), 0.5);
+
+      await tester.pumpWidget(kkHarness(button(trigger: 1, badge: false), motion: true));
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(find.byType(KkBadge), findsNothing);
+      expect(turned(tester), 0.5, reason: 'still 320ms into the turn');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(turned(tester), 0);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('the plate is the same render object with and without a badge', (WidgetTester tester) async {
+      RenderObject plate() => tester.renderObject(find.byType(KkSurface).first);
+
+      await pumpKk(tester, button(trigger: 0, badge: false));
+      final RenderObject plain = plate();
+      await tester.pumpWidget(kkHarness(button(trigger: 0, badge: true)));
+      expect(plate(), same(plain));
+      await tester.pumpWidget(kkHarness(button(trigger: 0, badge: false)));
+      expect(plate(), same(plain));
+    });
+  });
 }

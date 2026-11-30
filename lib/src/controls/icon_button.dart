@@ -193,7 +193,8 @@ class KkIconButton extends StatelessWidget {
             ),
           ),
         );
-        if (pinned == null) return plate;
+        // The same tree with and without a badge: the plate, and the turn of
+        // its icon, stay where they are when a badge comes or goes.
         return KkBadgeAnchor(top: -5, right: -7, badge: pinned, child: plate);
       },
     );
