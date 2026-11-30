@@ -466,4 +466,84 @@ void main() {
       expect(row.describeApproximatePaintClip(row.firstChild!), Offset.zero & row.size);
     });
   });
+
+  group('an empty string is no title', () {
+    const Key body = ValueKey<String>('body');
+    const Key tail = ValueKey<String>('tail');
+
+    /// The width a head takes when nothing holds it to one.
+    Future<double> natural(WidgetTester tester, KkWidgetHead head) async {
+      await pumpKk(tester, KkRow(shrinkWrap: true, children: <Widget>[head]));
+      return tester.getSize(find.byType(KkWidgetHead)).width;
+    }
+
+    testChecked('KkWidgetHead leaves no room for an empty title, subtitle or meta', (WidgetTester tester) async {
+      // An empty title: the subtitle starts where it does without one.
+      final double subtitleOnly = await natural(tester, const KkWidgetHead(en: 'power'));
+      expect(tester.getRect(find.text('POWER')).left, 12);
+      expect(await natural(tester, const KkWidgetHead(cjk: '', en: 'power')), subtitleOnly);
+      expect(tester.getRect(find.text('POWER')).left, 12);
+      expect(find.byType(KkSqueeze), findsNothing);
+
+      // An empty subtitle or meta: the head ends with what it has.
+      final double titleOnly = await natural(tester, const KkWidgetHead(cjk: '電源系統'));
+      expect(await natural(tester, const KkWidgetHead(cjk: '電源系統', en: '')), titleOnly);
+      expect(await natural(tester, const KkWidgetHead(cjk: '電源系統', en: '', meta: '')), titleOnly);
+      expect(find.byType(Text), findsOneWidget);
+
+      // And the meta is one gap after the title when the subtitle between them is empty.
+      await natural(tester, const KkWidgetHead(cjk: '電源系統', en: '', meta: '12 / 16'));
+      expect(
+        tester.getRect(find.text('12 / 16')).left - tester.getRect(find.byType(KkSqueeze)).right,
+        closeTo(8, 1e-6),
+      );
+    });
+
+    testChecked('KkWidgetFrame has no head band for empty titles', (WidgetTester tester) async {
+      Future<double> frameHeight({String? cjk, String? en, String? meta, Widget? trailing}) async {
+        await pumpKk(
+          tester,
+          SizedBox(
+            width: 300,
+            child: KkWidgetFrame(
+              cjk: cjk,
+              en: en,
+              meta: meta,
+              trailing: trailing,
+              boot: false,
+              child: const SizedBox(key: body, height: 50),
+            ),
+          ),
+        );
+        return tester.getSize(find.byType(KkWidgetFrame)).height;
+      }
+
+      // The body and the 1px border above and below it.
+      expect(await frameHeight(), 52);
+      expect(find.byType(KkWidgetHead), findsNothing);
+      expect(await frameHeight(cjk: '', en: '', meta: ''), 52);
+      expect(find.byType(KkWidgetHead), findsNothing);
+      expect(tester.getRect(find.byKey(body)).top, 1);
+      expect(await frameHeight(cjk: ''), 52);
+      expect(await frameHeight(en: ''), 52);
+      expect(await frameHeight(meta: ''), 52);
+
+      // Anything to show brings the head back, as tall as its tallest part.
+      expect(await frameHeight(cjk: '通信回線'), greaterThan(52 + 30));
+      expect(find.byType(KkWidgetHead), findsOneWidget);
+      expect(await frameHeight(cjk: '', en: 'comms'), greaterThan(52 + 25));
+      expect(find.byType(KkWidgetHead), findsOneWidget);
+      expect(tester.getRect(find.text('COMMS')).left, 1 + 12);
+      expect(await frameHeight(cjk: '', en: '', meta: '12 / 16'), greaterThan(52 + 25));
+      expect(tester.getRect(find.text('12 / 16')).right, closeTo(300 - 1 - 12, 1e-6));
+      expect(
+        await frameHeight(
+          cjk: '',
+          trailing: const SizedBox(key: tail, width: 20, height: 10),
+        ),
+        52 + 27,
+      );
+      expect(tester.getRect(find.byKey(tail)).right, 300 - 1 - 12);
+    });
+  });
 }

@@ -15,8 +15,14 @@ import '../painting/patterns.dart';
 import '../painting/shapes.dart';
 import 'text.dart';
 
+/// [text], or null when it is empty: an empty title is no title.
+String? _said(String? text) => (text == null || text.isEmpty) ? null : text;
+
 /// The head band of a HUD widget: CJK title, Latin subtitle and, pushed to the
 /// right, a mono meta value.
+///
+/// A title, subtitle or meta that is null or empty is left out, with the gap
+/// that would set it apart.
 class KkWidgetHead extends StatelessWidget {
   const KkWidgetHead({super.key, this.cjk, this.en, this.meta, this.trailing, this.divider = true});
 
@@ -37,11 +43,14 @@ class KkWidgetHead extends StatelessWidget {
     final KeikaiThemeData theme = KeikaiTheme.of(context);
     final KkColors c = theme.colors;
     final KkMetrics m = theme.metrics;
-    final String? metaText = meta;
+    final String? title = _said(cjk);
+    final String? subtitle = _said(en);
+    final String? metaText = _said(meta);
     final Widget? tail = trailing;
     final List<Widget> titles = <Widget>[
-      if (cjk != null) KkText.cjk(cjk!, size: 14, height: 1.55, color: c.ink, squeeze: 0.8),
-      if (en != null) KkText.en(en!, size: 11, weight: FontWeight.w600, height: 1.55, spacing: 0.14, color: c.inkDim),
+      if (title != null) KkText.cjk(title, size: 14, height: 1.55, color: c.ink, squeeze: 0.8),
+      if (subtitle != null)
+        KkText.en(subtitle, size: 11, weight: FontWeight.w600, height: 1.55, spacing: 0.14, color: c.inkDim),
     ];
     final List<Widget> pushed = <Widget>[
       if (metaText != null) KkText.num(metaText, size: 12, weight: FontWeight.w500, color: c.ink),
@@ -179,7 +188,8 @@ class KkWidgetFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final KeikaiThemeData theme = KeikaiTheme.of(context);
     final KkColors c = theme.colors;
-    final bool hasHead = cjk != null || en != null || meta != null || trailing != null;
+    // The head is there when it has something to show, by the head's own rule.
+    final bool hasHead = _said(cjk) != null || _said(en) != null || _said(meta) != null || trailing != null;
     final List<Widget>? foot = footer;
     final Color edge = switch (level) {
       KkLevel.critical => c.alert,
