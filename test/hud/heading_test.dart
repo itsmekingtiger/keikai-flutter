@@ -130,4 +130,17 @@ void main() {
     );
     expect(find.bySemanticsLabel('設計言語 KK-00 keikai for flutter 警戒'), findsOneWidget);
   });
+
+  testWidgets('a stacked heading does not read the stem it does not show', (WidgetTester tester) async {
+    await pumpKk(
+      tester,
+      const KkHeading(stem: '設計言語', code: 'KK-00', en: 'keikai for flutter', main: '警戒', stacked: true),
+    );
+    expect(find.byType(KkTate), findsNothing);
+    expect(
+      tester.getSemantics(find.byType(KkHeading)),
+      isSemantics(label: 'KK-00 keikai for flutter 警戒', isHeader: true),
+    );
+    expect(find.bySemanticsLabel(RegExp('設計言語')), findsNothing);
+  });
 }

@@ -51,7 +51,8 @@ class KkHeading extends StatelessWidget {
   final double stemSize;
   final double enSize;
 
-  /// Drop the stem and stack the lines.
+  /// Drop the stem and stack the lines. Screen readers do not read the
+  /// stem then either.
   final bool stacked;
 
   /// Horizontal compression of [main]; 1.0 turns it off.
@@ -79,7 +80,8 @@ class KkHeading extends StatelessWidget {
 
     return Semantics(
       header: true,
-      label: <String>[?stem, ?id, ?latin, main].join(' '),
+      // What is shown: a stem that the stacked form drops is not read either.
+      label: <String>[?vertical, ?id, ?latin, main].join(' '),
       child: ExcludeSemantics(
         child: _HeadingLayout(
           hasStem: vertical != null,
