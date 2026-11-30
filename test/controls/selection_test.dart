@@ -1440,6 +1440,27 @@ void main() {
       expect(tester.getSize(find.byType(KkSwitch)).height, 24);
     });
 
+    testWidgets('the words in the cells are set in capitals, like every Latin label', (WidgetTester tester) async {
+      await pumpKk(
+        tester,
+        KkSwitch(value: true, offLabel: 'safe', onLabel: 'armed', label: 'master arm', onChanged: (bool v) {}),
+      );
+      expect(find.text('SAFE'), findsOneWidget);
+      expect(find.text('ARMED'), findsOneWidget);
+      expect(find.text('MASTER ARM'), findsOneWidget);
+      // Written in capitals or not, a word takes the same cell.
+      final Size typed = _boxAround(tester, 'ARMED').size;
+      await pumpKk(
+        tester,
+        KkSwitch(value: true, offLabel: 'SAFE', onLabel: 'ARMED', label: 'master arm', onChanged: (bool v) {}),
+      );
+      expect(_boxAround(tester, 'ARMED').size, typed);
+      // A word without capitals is left as it is.
+      await pumpKk(tester, KkSwitch(value: false, offLabel: '切', onLabel: '入', onChanged: (bool v) {}));
+      expect(find.text('切'), findsOneWidget);
+      expect(find.text('入'), findsOneWidget);
+    });
+
     testWidgets('Enter toggles it; accessibility sees a switch', (WidgetTester tester) async {
       final SemanticsHandle handle = tester.ensureSemantics();
       bool? last;

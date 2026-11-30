@@ -43,10 +43,10 @@ class KkSwitch extends StatelessWidget {
   /// A 漢字 or Hangul word shown before [label].
   final String? cjk;
 
-  /// The word in the left cell.
+  /// The word in the left cell; it is upper-cased.
   final String offLabel;
 
-  /// The word in the right cell.
+  /// The word in the right cell; it is upper-cased.
   final String onLabel;
   final bool enabled;
   final FocusNode? focusNode;
@@ -73,7 +73,11 @@ class KkSwitch extends StatelessWidget {
           shrinkWrap: true,
           main: KkMainAlign.center,
           clip: Clip.hardEdge,
-          children: <Widget>[KkText.num(word, size: 11, weight: FontWeight.w700, spacing: 0.06, color: ink)],
+          // The words are in the mono face, but capitals like the label
+          // beside them: the switch as a whole is set in upper case.
+          children: <Widget>[
+            KkText.num(word.toUpperCase(), size: 11, weight: FontWeight.w700, spacing: 0.06, color: ink),
+          ],
         ),
       );
     }
