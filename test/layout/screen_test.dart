@@ -779,6 +779,39 @@ void main() {
       expect(r.toStringDeep(), contains('mode: expanded'));
     });
 
+    testChecked('with a height limit the screen is exactly that tall, whatever its bars add up to', (
+      WidgetTester tester,
+    ) async {
+      // In floating point 43.4 + (height - 43.4 - 18.6) + 18.6 comes out just
+      // below this height.
+      const double height = 1084.3333333333333;
+      for (final KkScreenMode mode in KkScreenMode.values) {
+        await pumpRaw(
+          tester,
+          Align(
+            alignment: Alignment.topLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 900, maxHeight: height),
+              child: _RawScreen(
+                mode: mode,
+                children: <Widget>[
+                  _Region(slot: KkScreenSlot.body, child: box('body')),
+                  _Region(slot: KkScreenSlot.footer, child: box('foot', null, 18.6)),
+                  _Region(slot: KkScreenSlot.commandBar, child: box('cmd', null, 43.4)),
+                ],
+              ),
+            ),
+          ),
+          size: const Size(1000, 1200),
+          loose: false,
+        );
+        expect(tester.takeException(), isNull, reason: '$mode');
+        final RenderKkScreen r = tester.renderObject<RenderKkScreen>(find.byType(_RawScreen));
+        expect(r.size, const Size(900, height), reason: '$mode');
+        expect(r.getDryLayout(r.constraints), r.size, reason: '$mode');
+      }
+    });
+
     testChecked('dry layout without a height limit is the height of the regions, in every mode', (
       WidgetTester tester,
     ) async {

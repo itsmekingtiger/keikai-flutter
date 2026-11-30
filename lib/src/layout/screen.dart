@@ -506,7 +506,9 @@ class RenderKkScreen extends RenderBox
     }
     put(cmd, 0, 0);
     put(foot, 0, hc + middle);
-    return c.constrain(Size(width, hc + middle + hf));
+    // With a limit the height is the limit itself: added up again from the
+    // bars and what they leave, it can come out a rounding step short.
+    return c.constrain(Size(width, bounded ? height : hc + middle + hf));
   }
 
   @override
