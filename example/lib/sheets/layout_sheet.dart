@@ -186,34 +186,38 @@ class _GridSpecimen extends StatelessWidget {
   Widget build(BuildContext context) {
     final KeikaiThemeData theme = context.kk;
     final KkColors c = theme.colors;
-    return KkBreakpoint(
-      builder: (BuildContext context, KkWindowClass windowClass, BoxConstraints constraints) {
-        final int columns = theme.metrics.columnsFor(constraints.maxWidth);
-        return KkLayers(
-          children: <Widget>[
-            // The column tracks, visible wherever no cell covers them.
-            KkPositioned.fill(
-              child: KkRow(
-                gap: theme.metrics.gridGutter,
-                cross: KkCrossAlign.stretch,
+    return KkLayers(
+      children: <Widget>[
+        // The column tracks, visible wherever no cell covers them. They are a grid of their own, as wide as the
+        // grid of the cells and one row as tall as it: a grid shares its width between the columns in whole
+        // pixels, so only a second grid ends every track where the cell over it ends. An even split of the width
+        // (a row of expanded boxes) would show as a sliver beside the cells.
+        KkPositioned.fill(
+          child: KkBreakpoint(
+            builder: (BuildContext context, KkWindowClass windowClass, BoxConstraints box) {
+              final int columns = theme.metrics.columnsFor(box.maxWidth);
+              return KkGrid(
+                columns: columns,
+                rowUnit: box.maxHeight,
+                stagger: false,
                 children: <Widget>[
-                  for (int i = 0; i < columns; i++) KkExpanded(child: KkBox(fill: c.grid)),
+                  for (int i = 0; i < columns; i++) KkCell(span: 1, rows: 1, child: KkBox(fill: c.grid)),
                 ],
+              );
+            },
+          ),
+        ),
+        KkGrid(
+          children: <Widget>[
+            for (int i = 0; i < _cells.length; i++)
+              KkCell(
+                span: _cells[i].$1,
+                rows: _cells[i].$2,
+                child: _GridCell(index: i + 1, span: _cells[i].$1, rows: _cells[i].$2),
               ),
-            ),
-            KkGrid(
-              children: <Widget>[
-                for (int i = 0; i < _cells.length; i++)
-                  KkCell(
-                    span: _cells[i].$1,
-                    rows: _cells[i].$2,
-                    child: _GridCell(index: i + 1, span: _cells[i].$1, rows: _cells[i].$2),
-                  ),
-              ],
-            ),
           ],
-        );
-      },
+        ),
+      ],
     );
   }
 }

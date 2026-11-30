@@ -35,6 +35,10 @@ class KkGridParentData extends ContainerBoxParentData<RenderBox> {
 /// then starts and ends on a pixel, where its 1px lines stay one pixel wide,
 /// as long as the grid itself does. The gutters are the same everywhere.
 ///
+/// Whatever has to line up with the columns belongs in a second grid of the
+/// same width, column count and gutter. An even split of the width, such as a
+/// `KkRow` of `KkExpanded` boxes, is up to half a pixel off.
+///
 /// Wrap children in [KkCell] to give them a column span and a row count. Each
 /// cell is told its index, so panels wipe in one after another, 60ms apart.
 ///

@@ -5,6 +5,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keikai/keikai.dart';
 
+// ignore: avoid_relative_lib_imports
+import '../../example/lib/sheets/layout_sheet.dart';
+import '../support/harness.dart';
 import 'layout_util.dart';
 
 Widget _cell(String id, {int span = 4, int rows = 4, KkSpanBuilder? spanBuilder}) =>
@@ -654,6 +657,71 @@ void main() {
       await pumpRaw(tester, SizedBox(width: 0, child: KkGrid(children: <Widget>[_cell('a'), _cell('b', span: 1)])));
       expect(tester.takeException(), isNull);
       expect(rectOf(tester, 'a').width, 0);
+    });
+  });
+
+  group('the grid specimens of the layout sheet', () {
+    setUpAll(loadKkFonts);
+
+    testChecked('the column ruler behind the cells starts and ends where the cells do', (WidgetTester tester) async {
+      Finder named(String type) => find.byWidgetPredicate((Widget w) => w.runtimeType.toString() == type);
+      RenderBox boxOf(Element element) => element.renderObject! as RenderBox;
+      Rect rect(RenderBox box) => box.localToGlobal(Offset.zero) & box.size;
+      // The full-width specimen is 64px narrower than the sheet. At the first width its columns divide evenly; at
+      // the others they are 107.33, 72.67, 148.5 and 69.63px, which a grid shares out in whole pixels.
+      for (final (double width, int columns) in <(double, int)>[
+        (1400, 12),
+        (1440, 12),
+        (1024, 12),
+        (2560, 16),
+        (677, 8),
+      ]) {
+        await pumpKkSheet(tester, const LayoutSheet(), width: width, pixelRatio: 1);
+        expect(tester.takeException(), isNull, reason: 'sheet $width');
+        final Finder specimens = named('_GridSpecimen');
+        expect(specimens, findsNWidgets(3));
+        expect(tester.getSize(specimens.at(2)).width, width - 64);
+        for (final (int index, int count) in <(int, int)>[(0, 4), (1, 8), (2, columns)]) {
+          final String which = 'specimen $index of sheet $width';
+          final Finder specimen = specimens.at(index);
+          final Rect whole = tester.getRect(specimen);
+          // The ruler is the boxes filled with the colour of the grid lines: one a column, from the top of the
+          // specimen to its bottom, a gutter apart.
+          final Color ruled = KeikaiTheme.of(tester.element(specimen)).colors.grid;
+          final List<Rect> tracks = <Rect>[
+            for (final Element e
+                in find
+                    .descendant(
+                      of: specimen,
+                      matching: find.byWidgetPredicate((Widget w) => w is KkBox && w.fill == ruled),
+                    )
+                    .evaluate())
+              rect(boxOf(e)),
+          ]..sort((Rect a, Rect b) => a.left.compareTo(b.left));
+          expect(tracks, hasLength(count), reason: which);
+          expect(tracks.first.left, whole.left, reason: which);
+          expect(tracks.last.right, whole.right, reason: which);
+          for (int c = 0; c < count; c++) {
+            expect((tracks[c].top, tracks[c].bottom), (whole.top, whole.bottom), reason: 'track $c of $which');
+            if (c > 0) expect(tracks[c].left - tracks[c - 1].right, 8, reason: 'track $c of $which');
+          }
+          // Every cell starts with the track of its first column and ends with the track of its last one.
+          final List<RenderBox> cells = <RenderBox>[
+            for (final Element e in find.descendant(of: specimen, matching: named('_GridCell')).evaluate()) boxOf(e),
+          ];
+          expect(cells, hasLength(8), reason: which);
+          for (int i = 0; i < cells.length; i++) {
+            final KkGridParentData placed = cells[i].parentData! as KkGridParentData;
+            final Rect cell = rect(cells[i]);
+            expect(cell.left, tracks[placed.column].left, reason: 'left edge of cell $i of $which');
+            expect(
+              cell.right,
+              tracks[placed.column + placed.placedSpan - 1].right,
+              reason: 'right edge of cell $i of $which',
+            );
+          }
+        }
+      }
     });
   });
 }
