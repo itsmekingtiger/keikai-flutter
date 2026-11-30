@@ -32,6 +32,27 @@ Future<Color Function(Offset at)> _shoot(WidgetTester tester) async {
   };
 }
 
+/// Tells [onCreated] each time its State is created.
+class _Probe extends StatefulWidget {
+  const _Probe({required this.onCreated});
+
+  final VoidCallback onCreated;
+
+  @override
+  State<_Probe> createState() => _ProbeState();
+}
+
+class _ProbeState extends State<_Probe> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onCreated();
+  }
+
+  @override
+  Widget build(BuildContext context) => const KkText('T-00:42');
+}
+
 void main() {
   setUpAll(loadKkFonts);
 
@@ -507,6 +528,59 @@ void main() {
         isSemantics(label: 'ENGAGE', value: '', isButton: true, hasEnabledState: true, isEnabled: false),
       );
       handle.dispose();
+    });
+  });
+
+  group('KkButton keeps its content while loading comes and goes', () {
+    /// The painter of the busy bar, if the button shows one.
+    CustomPainter? busyBar(WidgetTester tester) => tester
+        .widgetList<CustomPaint>(find.descendant(of: find.byType(KkButton), matching: find.byType(CustomPaint)))
+        .map((CustomPaint paint) => paint.foregroundPainter)
+        .nonNulls
+        .firstOrNull;
+
+    testWidgets('a child keeps its State when the button goes busy and when it is done', (WidgetTester tester) async {
+      int created = 0;
+      Widget build({required bool loading}) => KkButton(
+        loading: loading,
+        onPressed: () {},
+        child: _Probe(onCreated: () => created++),
+      );
+      await pumpKk(tester, build(loading: false));
+      expect(created, 1);
+      expect(busyBar(tester), isNull);
+      final State<StatefulWidget> state = tester.state(find.byType(_Probe));
+
+      await tester.pumpWidget(kkHarness(build(loading: true)));
+      expect(busyBar(tester), isNotNull);
+      expect(created, 1, reason: 'the State of the child was created again when the button went busy');
+      await tester.pumpWidget(kkHarness(build(loading: false)));
+      expect(busyBar(tester), isNull);
+      expect(created, 1, reason: 'the State of the child was created again when the button was done');
+      expect(tester.state(find.byType(_Probe)), same(state));
+    });
+
+    testWidgets('the label is the same render object before, during and after', (WidgetTester tester) async {
+      Widget build({required bool loading}) =>
+          KkButton(label: 'engage', cjk: '起動', icon: KkIcons.power, loading: loading, onPressed: () {});
+      await pumpKk(tester, build(loading: false), motion: true);
+      final RenderObject label = tester.renderObject(find.text('ENGAGE'));
+      final Rect rect = tester.getRect(find.byType(KkButton));
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: 'nothing runs in a button that is not busy');
+
+      await tester.pumpWidget(kkHarness(build(loading: true), motion: true));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.renderObject(find.text('ENGAGE')), same(label));
+      expect(tester.getRect(find.byType(KkButton)), rect);
+      expect(busyBar(tester), isNotNull);
+      expect(tester.binding.hasScheduledFrame, isTrue, reason: 'the bar scans');
+
+      await tester.pumpWidget(kkHarness(build(loading: false), motion: true));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.renderObject(find.text('ENGAGE')), same(label));
+      expect(busyBar(tester), isNull);
+      expect(tester.binding.hasScheduledFrame, isFalse);
     });
   });
 }

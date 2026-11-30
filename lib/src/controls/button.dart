@@ -202,7 +202,7 @@ class KkButton extends StatelessWidget {
         final String? text = label;
         final bool iconOnly =
             custom == null && trail == null && (cjkWord == null || cjkWord.isEmpty) && (text == null || text.isEmpty);
-        Widget box = KkBox(
+        final Widget content = KkBox(
           height: height,
           // A leading icon sits 4px closer to the edge than text does (but an
           // icon on its own stays centred).
@@ -236,23 +236,27 @@ class KkButton extends StatelessWidget {
             ],
           ),
         );
-        if (busy) {
-          final bool motion = KeikaiTheme.motionOf(context);
-          box = KkPhaseBuilder(
-            period: const Duration(milliseconds: 1200),
-            phases: 12,
-            child: box,
-            builder: (BuildContext context, int phase, Widget? child) => CustomPaint(
-              foregroundPainter: _BusyPainter(
-                color: ink,
-                start: motion ? kkScanOffset(phase, 12) : 0.375,
-                inset: m.stroke1,
-                thickness: m.stroke2,
-              ),
-              child: child,
-            ),
-          );
-        }
+        // The scan stays in the tree and runs only while the button is busy.
+        // Put around the content for that time alone, it would move the
+        // content one level down and up again, and a custom child would lose
+        // its State at both ends of every busy period.
+        final Widget box = KkPhaseBuilder(
+          period: const Duration(milliseconds: 1200),
+          phases: 12,
+          enabled: busy,
+          child: content,
+          builder: (BuildContext context, int phase, Widget? child) => CustomPaint(
+            foregroundPainter: busy
+                ? _BusyPainter(
+                    color: ink,
+                    start: KeikaiTheme.motionOf(context) ? kkScanOffset(phase, 12) : 0.375,
+                    inset: m.stroke1,
+                    thickness: m.stroke2,
+                  )
+                : null,
+            child: child,
+          ),
+        );
         return Semantics(
           // Said with the name of the button, whether that is its visible
           // text or the semantic label that replaces it.
