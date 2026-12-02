@@ -1,3 +1,9 @@
+# STOPPED BY THE USER ON 2026-12-02 ("무기한 중지", indefinite stop)
+
+Do NOT resume this work, launch workflows or schedule anything unless the user asks for it in a new message.
+The scheduled resume (trig_017g1CvqKXh5pJZSw4ovyZ7e) was deleted. main = 832c511 is complete and verified as
+it stands; the unfinished groups and the plan below are kept only so that the work can be picked up if asked.
+
 # Keikai runbook
 
 State on 2026-11-27 09:10 UTC. Work is paused at the user's request ("finish the widget in hand, the remaining
@@ -399,6 +405,5 @@ made by `test/example/capture_test.dart` with `--update-goldens` and `tool/assem
      groups of 11.1-11.8 (stretch-follow first; attack flex/02 again there).
   4. After every landing: wipsave, runbook, canvas.
 
-- 12-02 09:42 UTC: wip/review-state = b660e8e (hud-alarms 01-09, ctl-slider 01-08, partial/, pending/).
-  Resume scheduled: trig_017g1CvqKXh5pJZSw4ovyZ7e fires 2026-12-07 12:05 UTC (21:05 KST), right after the
-  limit resets. The user was told and may change or cancel it.
+- 12-02 09:42 UTC: wip/review-state saved (b660e8e, then once more with this note) (hud-alarms 01-09, ctl-slider 01-08, partial/, pending/).
+  A resume was scheduled for 2026-12-07 12:05 UTC and then DELETED at the user's word (12-02, see the top).
