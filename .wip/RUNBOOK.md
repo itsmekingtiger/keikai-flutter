@@ -399,3 +399,6 @@ made by `test/example/capture_test.dart` with `--update-goldens` and `tool/assem
      groups of 11.1-11.8 (stretch-follow first; attack flex/02 again there).
   4. After every landing: wipsave, runbook, canvas.
 
+- 12-02 09:42 UTC: wip/review-state = b660e8e (hud-alarms 01-09, ctl-slider 01-08, partial/, pending/).
+  Resume scheduled: trig_017g1CvqKXh5pJZSw4ovyZ7e fires 2026-12-07 12:05 UTC (21:05 KST), right after the
+  limit resets. The user was told and may change or cancel it.
