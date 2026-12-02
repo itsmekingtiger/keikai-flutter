@@ -34,7 +34,7 @@
   "fix:box-layers": "done",
   "repair:flex": "done",
   "attack:box-layers": "done",
-  "repair:box-layers": "stopped"
+  "repair:box-layers": "done"
  },
  "wf_8b33d8cd-073": {
   "repair:hud-panel": "done",

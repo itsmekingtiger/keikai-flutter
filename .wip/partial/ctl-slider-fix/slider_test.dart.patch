@@ -1,0 +1,144 @@
+--- /tmp/claude-0/-home-user/f20da2ea-0faa-5ffb-843b-e952279df433/scratchpad/fixes/ctl-slider/08/test/controls/slider_test.dart	2026-11-30 17:27:30.455738323 +0000
++++ /home/user/keikai/test/controls/slider_test.dart	2026-11-30 17:28:26.488134252 +0000
+@@ -1606,5 +1606,141 @@
+       b.dispose();
+       expect(tester.takeException(), isNull);
+     });
++
++    testWidgets('a key that repeats or is let go is not a press, nor is one that nobody pressed', (
++      WidgetTester tester,
++    ) async {
++      useTraditionalHighlights();
++      await pumpKk(tester, _slider());
++      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
++      await tester.pump();
++      expect(_node(tester).hasPrimaryFocus, isTrue);
++      expect(_ring(tester), isTrue);
++
++      // A click with Shift held down, the way a selection is extended.
++      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
++      await tester.pump();
++      expect(_ring(tester), isTrue);
++      await _click(tester, tester.getTopLeft(_track()) + const Offset(104, 11));
++      await tester.pump();
++      expect(_ring(tester), isFalse);
++      // On some platforms a key that is held down repeats, a modifier too.
++      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.shiftLeft);
++      await tester.pump();
++      expect(_ring(tester), isFalse, reason: 'the key was pressed before the mouse');
++      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
++      await tester.pump();
++      expect(_node(tester).hasPrimaryFocus, isTrue);
++      expect(_ring(tester), isFalse, reason: 'the last thing that was pressed is the mouse');
++
++      // A modifier that went down while the window was not looking: the
++      // platform notices at the next event and makes the missing one up.
++      HardwareKeyboard.instance.handleKeyEvent(
++        const KeyDownEvent(
++          physicalKey: PhysicalKeyboardKey.shiftLeft,
++          logicalKey: LogicalKeyboardKey.shiftLeft,
++          timeStamp: Duration.zero,
++          synthesized: true,
++        ),
++      );
++      await tester.pump();
++      expect(_ring(tester), isFalse, reason: 'nobody pressed a key');
++      HardwareKeyboard.instance.handleKeyEvent(
++        const KeyUpEvent(
++          physicalKey: PhysicalKeyboardKey.shiftLeft,
++          logicalKey: LogicalKeyboardKey.shiftLeft,
++          timeStamp: Duration.zero,
++          synthesized: true,
++        ),
++      );
++      await tester.pump();
++      expect(_ring(tester), isFalse);
++
++      // A key that is pressed does show the focus again.
++      await tester.sendKeyEvent(LogicalKeyboardKey.shiftLeft);
++      await tester.pump();
++      expect(_ring(tester), isTrue);
++    });
++
++    testWidgets('focus given by the program shows as the last input says', (WidgetTester tester) async {
++      useTraditionalHighlights();
++      final FocusNode node = FocusNode(debugLabel: 'gain');
++      final FocusNode other = FocusNode(debugLabel: 'other');
++      addTearDown(node.dispose);
++      addTearDown(other.dispose);
++      await pumpKk(
++        tester,
++        KkColumn(
++          shrinkWrap: true,
++          cross: KkCrossAlign.start,
++          gap: 16,
++          children: <Widget>[
++            _slider(focusNode: node),
++            Focus(focusNode: other, child: const KkBox(width: 40, height: 40)),
++          ],
++        ),
++      );
++      // Nothing was pressed yet: a slider that is given the focus shows it, as
++      // an autofocused one does when the app starts.
++      node.requestFocus();
++      await tester.pump();
++      await tester.pump();
++      expect(_ring(tester), isTrue);
++
++      // After a press of the mouse the program moves the focus: no ring.
++      other.requestFocus();
++      await tester.pump();
++      await _click(tester, const Offset(400, 400));
++      node.requestFocus();
++      await tester.pump();
++      await tester.pump();
++      expect(node.hasPrimaryFocus, isTrue);
++      expect(_ring(tester), isFalse);
++
++      // After a key it does show.
++      other.requestFocus();
++      await tester.pump();
++      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
++      node.requestFocus();
++      await tester.pump();
++      await tester.pump();
++      expect(_ring(tester), isTrue);
++    });
++
++    testWidgets('highlights forced off for the whole app never show the ring', (WidgetTester tester) async {
++      FocusManager.instance.highlightStrategy = FocusHighlightStrategy.alwaysTouch;
++      addTearDown(() => FocusManager.instance.highlightStrategy = FocusHighlightStrategy.automatic);
++      await pumpKk(tester, _slider());
++      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
++      await tester.pump();
++      expect(_node(tester).hasPrimaryFocus, isTrue);
++      expect(_ring(tester), isFalse);
++    });
++
++    testWidgets('what the pointer did in one test does not reach the next', (WidgetTester tester) async {
++      useTraditionalHighlights();
++      final FocusNode node = FocusNode();
++      addTearDown(node.dispose);
++      await pumpKk(tester, _slider(focusNode: node));
++      node.requestFocus();
++      await tester.pump();
++      await tester.pump();
++      expect(_ring(tester), isTrue);
++      // This test ends on a press.
++      await tester.tapAt(const Offset(400, 400));
++      await tester.pump();
++      expect(_ring(tester), isFalse);
++    });
++
++    testWidgets('and again: a press in the test before does not hide the ring here', (WidgetTester tester) async {
++      useTraditionalHighlights();
++      final FocusNode node = FocusNode();
++      addTearDown(node.dispose);
++      await pumpKk(tester, _slider(focusNode: node));
++      node.requestFocus();
++      await tester.pump();
++      await tester.pump();
++      expect(_ring(tester), isTrue);
++    });
+   });
+ }

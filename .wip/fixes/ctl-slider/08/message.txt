@@ -1,0 +1,3 @@
+Give up the gap before KkSlider's value before the value itself
+
+The 8px between the label and the value were a fixed part of the head row, so a slider with room for the value but not for the gap as well pushed the value over the right edge, where it was cut. The gap is now on the label's side and gives way after the label. The label is still cut 8px before the value, and the value is whole as long as the slider is as wide as the value.

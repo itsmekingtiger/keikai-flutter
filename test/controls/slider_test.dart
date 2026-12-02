@@ -946,6 +946,37 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testChecked('the gap before the value gives way before the value does', (WidgetTester tester) async {
+      Future<void> pumpAt(double width) => pumpKk(
+        tester,
+        KkBox(
+          width: width,
+          child: KkSlider(value: 62, cjk: '出力', en: 'output', unit: '%', onChanged: (double v) {}),
+        ),
+      );
+      await pumpAt(208);
+      final double valueWidth = tester.getRect(find.text('%')).right - tester.getRect(find.text('062')).left;
+      // From room for the value and the gap down to room for the value alone.
+      for (final double extra in <double>[30, 8, 5, 1, 0]) {
+        final double width = valueWidth + extra;
+        await pumpAt(width);
+        expect(tester.getRect(find.text('%')).right, moreOrLessEquals(width, epsilon: 0.01), reason: '$extra to spare');
+        expect(
+          tester.getRect(find.text('062')).left,
+          moreOrLessEquals(extra, epsilon: 0.01),
+          reason: '$extra to spare',
+        );
+        // The label is cut 8px before the value for as long as it has any room at all.
+        final Finder label = find.ancestor(of: find.text('出力'), matching: find.byType(KkRow)).first;
+        expect(
+          tester.getRect(label).right,
+          moreOrLessEquals(extra > 8 ? extra - 8 : 0, epsilon: 0.01),
+          reason: '$extra to spare',
+        );
+        expect(tester.takeException(), isNull);
+      }
+    });
+
     testChecked('an empty title, subtitle or unit is laid out as one that is not given', (WidgetTester tester) async {
       Finder at(String id) => find.byKey(ValueKey<String>(id));
       Widget slider(String id, {String? cjk, String? en, String? unit, bool showValue = true}) => KkBox(

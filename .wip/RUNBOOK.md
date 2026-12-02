@@ -68,19 +68,19 @@ Each group goes fix, attack (a second agent tries to break the fixes), repair. S
 
 Landed on main (all three stages done): motion-core (14), scroll (6), flex (5 fixes + 2 repairs),
 pressable (8), hud-readouts (10), theme-app (4), painting (15), and on 11-30 effects (6), grid (6),
-hud-panel (13), ctl-plates (9), tokens-colors (4), screen-split (14), text-frame (5, attack found nothing), hud-matrix-log (12), ctl-choice (15 + 2 by hand);
+hud-panel (13), ctl-plates (9), tokens-colors (4), screen-split (14), text-frame (5, attack found nothing), hud-matrix-log (12), ctl-choice (15 + 2 by hand), box-layers (3);
 goldens regenerated after each batch.
 
-Not landed, in WORK and in `$O/fixes` (state at 11-30 16:35 UTC, see section 11 for the running workflows):
+Not landed, in WORK and in `$O/fixes` (state at 12-02 09:45 UTC; NO workflow is running, see section 12):
 
 | group | files | snapshots | done | next |
 | --- | --- | --- | --- | --- |
-| box-layers | lib/src/layout/box.dart, layers.dart | 01-02 | fix, attack (1 low problem) | repair running in fix-7a lane 1 |
-| hud-alarms | lib/src/hud/... | none yet | - | fix running in fix-7b lane 1, attack, repair |
-| ctl-slider | lib/src/controls/slider.dart, ... | none yet | - | fix running in fix-7b lane 2, attack, repair |
+| hud-alarms | lib/src/hud/annunciator, consensus, mode_strip, emergency | 01-09 | fix cut off by the usage limit: findings 219, 220, 223, 224, 225, 227, 222, 226, 228 have a snapshot, 221 has none, no report | fix (finish: 221, whole-suite run, report), attack, repair |
+| ctl-slider | lib/src/controls/slider.dart | 01-08 | fix cut off: all seven findings (246-252) have a snapshot, no report; unfinished test work kept in `$O/partial/ctl-slider-fix/` | fix (finish: read the patch, report), attack, repair |
+| ctl-feedback | lib/src/controls/progress, scan, divider, skeleton, empty | none | - | fix, attack, repair |
 
-Not started: ctl-feedback (fix-7b lane 2, after ctl-slider).
-Pending by hand: text-frame finding 132 (`$N/tf/pending-132`, see 11.2 and follow-up 11).
+WORK equals the last snapshot of every file of these groups (their 102 tests pass); everything else in WORK equals main.
+Pending by hand: text-frame finding 132 (`$N/tf/pending-132`, see 11.2 and follow-ups 11).
 
 Not reviewed at all: inputs, shell, charts, diagram, table. The find scripts are ready: `N/wf/keikai-find-3.js`
 (inputs x4, shell x4), `keikai-find-4.js` (charts x4, diagram x4), `keikai-find-5.js` (table x3).
@@ -366,4 +366,36 @@ made by `test/example/capture_test.dart` with `--update-goldens` and `tool/assem
       package-private helper if they get the same treatment.
   27. Housekeeping: the KkAlertBar regression test sits in test/layout/flex_test.dart (group 'KkAlertBar, whose
       words are stretched between its end blocks'); it belongs in test/hud/alert_bar_test.dart.
+
+- 17:3x UTC: fix-7a finished. find-3 launched: wf_f41b8df3-bae (task wrystpo7z).
+
+## 12. 12-02: the usage limit stopped the workflows (read this first when resuming)
+
+- On 11-30 about 17:30 UTC the account hit its weekly limit for the session's model ("You've hit your ... limit
+  · resets Dec 7, 12pm (UTC)"). fix-7b ended with fix:hud-alarms, fix:ctl-slider and fix:ctl-feedback failed
+  (their snapshots are kept, see section 4); find-3 (wf_f41b8df3-bae) lost all eight reviewers after 4 minutes:
+  NOTHING of inputs and shell is reviewed yet. fix-7a had finished before.
+- The worker was restarted and came back on 12-02 09:32 UTC with the container intact. Done then, without
+  subagents: box-layers 01-03 landed (a19ca00, 3da4048, 0c5cc68) with one goldens commit (832c511; 18 pictures,
+  seam rows and anti-aliasing noise only, old ones in `N/gold-before-1130f`). main = 832c511, analyze clean,
+  2,507 tests. Canvas at version 18 (Charts 076598a8.., Diagram 6233507b.., Hud c0ec783a.., Shell 561554d6..,
+  Table a8cba0e4.., AppDiagram b7b08aa2.., AppLog 3522a5a4.., AppCompact 636effa1..). WORK goldens synced.
+- box-layers decisions: the hug-size rounding was tried and rejected (33 tests and 32 goldens move, 86% of the
+  bordered boxes stay between pixels vertically; the fraction comes from line boxes in columns). What would fix
+  the symptom is snapping the decoration rectangle at paint time (RenderKkBox.paint, RenderKkSurface): a
+  decision for the painting layer, follow-up 28. Left as it is: a KkLayers with only positioned children fills
+  only when both axes are bounded (follow-up 29).
+- The weekly limit resets on 2026-12-07 12:00 UTC (21:00 KST). `get_session` shows `rate_limit_info`
+  (status allowed / allowed_warning / rejected). The Monday run used the whole weekly allowance in about 5.5
+  hours (two fix workflows, about 10.7M subagent tokens, plus this session).
+- Rules for the resume:
+  1. Call get_session first. Launch workflows only while `rate_limit_info.status` is "allowed"; on
+     "allowed_warning" launch nothing new, let running stages finish, land what is complete, save with
+     wipsave.sh and tell the user.
+  2. Do not switch the subagents to another model on your own: the user chose this model for the session.
+  3. Order: (a) one workflow for the three interrupted groups (regenerate with make_fix7.py-style notes:
+     hud-alarms and ctl-slider restart their fix stage with the snapshots as given, ctl-feedback from scratch);
+     (b) find-3 (inputs, shell); then find-4, find-5; (c) fix workflows for their findings; (d) the follow-up
+     groups of 11.1-11.8 (stretch-follow first; attack flex/02 again there).
+  4. After every landing: wipsave, runbook, canvas.
 

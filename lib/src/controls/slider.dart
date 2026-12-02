@@ -512,6 +512,37 @@ class _KkSliderState extends State<KkSlider> {
       ),
     );
 
+    // The label is the part of the head that gives way, as in the CSS: the
+    // value keeps its width, the Latin words wrap under themselves and share
+    // their first line with the title and the value, and what still has no
+    // room is cut.
+    final Widget? label = !hasLabel
+        ? null
+        : KkRow(
+            shrinkWrap: true,
+            gap: m.space2,
+            cross: KkCrossAlign.baseline,
+            clip: Clip.hardEdge,
+            children: <Widget>[
+              if (cjk != null) KkText.cjk(cjk, size: 14, height: 1.55, color: c.ink, squeeze: 0.8),
+              if (en != null)
+                KkFlexible(
+                  child: _WholeWords(
+                    child: KkText.en(
+                      en,
+                      size: 11,
+                      weight: FontWeight.w600,
+                      height: 1.55,
+                      spacing: 0.14,
+                      color: c.inkDim,
+                      softWrap: true,
+                      maxLines: null,
+                    ),
+                  ),
+                ),
+            ],
+          );
+
     return KkBox(
       minWidth: widget.minWidth,
       child: KkColumn(
@@ -526,44 +557,25 @@ class _KkSliderState extends State<KkSlider> {
               // spacer between them would be a child of its own, with a gap
               // on both sides.
               child: KkRow(
-                main: hasLabel ? KkMainAlign.between : KkMainAlign.end,
+                main: label != null ? KkMainAlign.between : KkMainAlign.end,
                 cross: KkCrossAlign.baseline,
                 clip: Clip.hardEdge,
                 children: <Widget>[
-                  // The label is the part that gives way, as in the CSS: the
-                  // value keeps its width, the Latin words wrap under
-                  // themselves and share their first line with the title and
-                  // the value, and what still has no room is cut. The 8px
-                  // before the value are the last of the label's parts, so
-                  // they give way with it and the value is whole as long as
-                  // the slider is as wide as the value.
-                  if (hasLabel)
+                  // The 8px before the value are on the label's side and
+                  // give way last: the label is cut 8px before the value, and
+                  // the value is whole as long as the slider is as wide as it.
+                  if (label != null)
                     KkFlexible(
-                      child: KkRow(
-                        shrinkWrap: true,
-                        cross: KkCrossAlign.baseline,
-                        clip: Clip.hardEdge,
-                        children: <Widget>[
-                          if (cjk != null) KkText.cjk(cjk, size: 14, height: 1.55, color: c.ink, squeeze: 0.8),
-                          if (cjk != null && en != null) KkGap(m.space2),
-                          if (en != null)
-                            KkFlexible(
-                              child: _WholeWords(
-                                child: KkText.en(
-                                  en,
-                                  size: 11,
-                                  weight: FontWeight.w600,
-                                  height: 1.55,
-                                  spacing: 0.14,
-                                  color: c.inkDim,
-                                  softWrap: true,
-                                  maxLines: null,
-                                ),
-                              ),
-                            ),
-                          if (widget.showValue) KkGap(m.space2),
-                        ],
-                      ),
+                      child: widget.showValue
+                          ? KkRow(
+                              shrinkWrap: true,
+                              cross: KkCrossAlign.start,
+                              children: <Widget>[
+                                KkFlexible(child: label),
+                                KkGap(m.space2),
+                              ],
+                            )
+                          : label,
                     ),
                   if (widget.showValue)
                     KkRow(
